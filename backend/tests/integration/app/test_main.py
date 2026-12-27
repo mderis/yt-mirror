@@ -505,6 +505,28 @@ def test_the_window_asks_macos_why_it_quits_and_lets_a_session_end_through(
     assert asked == [True, False]
 
 
+def test_a_held_quit_brings_the_window_to_the_front_through_the_wiring_of_the_window(
+    monkeypatch: pytest.MonkeyPatch, paths: AppPaths
+) -> None:
+    """R-QU-12, R-NA-06, D-096: the window comes to the front before the question shows.
+
+    Medium 9 of the focused review: the wiring in ``choose_wait`` was held by no test.
+    """
+    native = FakeNativeApp(AppIdentity("yt-mirror (dev)", "io.github.mderis.yt-mirror.dev"))
+    opened = OpenedWindows()
+    monkeypatch.setattr(main_module, "open_window", opened)
+    container = build_container(paths, native=native)
+    monkeypatch.setattr(container.ui, "_downloading_now", lambda: 1)
+    container.ui.window_connected()
+    choose_wait(options(no_window=False), container)("http://x/", _never)
+    decide = opened.windows[0]["may_quit"]
+    assert callable(decide)
+
+    assert decide() is False
+
+    assert native.brought_to_front == 1
+
+
 def test_the_browser_flag_opens_the_default_browser_instead(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], paths: AppPaths
 ) -> None:
