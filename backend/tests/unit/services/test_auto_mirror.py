@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from tests.fixtures.world import SMALL_ID, World, channel_file
 from ytmirror.core.auto_mirror import AutoMirrorAnswer
-from ytmirror.core.channels import Channel
+from ytmirror.core.channels import Channel, VideoStatus
 from ytmirror.core.dates import DAY_S
 from ytmirror.core.jobs import ACTIVE_STATES, JobState
 
@@ -156,9 +156,12 @@ def test_a_paused_channel_queues_nothing_until_it_is_resumed(tmp_path: Path) -> 
     assert len(queued(world)) == 4
 
 
-def missing(world: World, count: int) -> list[str]:
-    """Make the files of the first videos of the channel synced files that went missing."""
-    ids = world.ids(SMALL_ID)[:count]
+def missing(world: World, count: int, *, skip: int = 0) -> list[str]:
+    """Make the files of the first videos of the channel synced files that went missing.
+
+    ``skip`` leaves out the first videos, for example those queued already.
+    """
+    ids = world.ids(SMALL_ID)[skip:count]
     with world.engine.begin() as connection:
         for video_id in ids:
             connection.execute(
@@ -355,11 +358,53 @@ def test_the_limit_of_missing_files_counts_those_queued_already(tmp_path: Path) 
     first = missing(world, 3)
     world.check(SMALL_ID)
     assert set(first) <= set(queued(world))
+    for video_id in first:
+        # Through the real queue, a missing file in line keeps its name (D-092).
+        video = world.repository.video(video_id)
+        assert video is not None
+        assert (video.status, video.file_name) == (VideoStatus.QUEUED, f"{video_id}.mkv")
 
-    later = missing(world, 6)[3:]
+    later = missing(world, 6, skip=3)
     world.check(SMALL_ID)
 
     assert not set(later) & set(queued(world))
+    view = world.views.of(SMALL_ID)
+    assert view is not None
+    assert view.missing_held == 6
+
+
+def test_after_mirror_them_again_the_next_check_asks_nothing(tmp_path: Path) -> None:
+    """R-MI-06, D-092: the files the user queued again are not asked about once more.
+
+    Medium 7 of the focused review: the next check counted them as missing and asked again.
+    """
+    world = mirroring(tmp_path, 8)
+    missing(world, 6)
+    world.check(SMALL_ID)
+    world.auto_mirror.mirror_them_again(SMALL_ID)
+
+    world.check(SMALL_ID)
+
+    view = world.views.of(SMALL_ID)
+    assert view is not None
+    assert view.missing_held is None
+
+
+def test_once_the_files_are_back_more_missing_files_are_asked_about_again(
+    tmp_path: Path,
+) -> None:
+    """R-MI-06, D-092: the recorded number follows the count down; "more" is more than then."""
+    world = mirroring(tmp_path, 8)
+    missing(world, 6)
+    world.check(SMALL_ID)
+    world.auto_mirror.mirror_them_again(SMALL_ID)
+    world.download_all()
+    world.check(SMALL_ID)
+    assert channel_of(world).missing_left == 0
+
+    missing(world, 6)
+    world.check(SMALL_ID)
+
     view = world.views.of(SMALL_ID)
     assert view is not None
     assert view.missing_held == 6

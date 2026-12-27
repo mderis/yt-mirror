@@ -17,6 +17,7 @@ Tests: backend/tests/unit/services/test_auto_mirror.py
 
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 import structlog
 from structlog.typing import FilteringBoundLogger
@@ -206,6 +207,10 @@ class AutoMirrorService:
             and video.id not in busy
         ]
         jobs = self._downloader.mirror(ids)
+        # The files the user queued again are not asked about at the next check (D-092).
+        self._repository.update_channel(
+            channel_id, missing_left=missing_count(self._repository.videos(channel_id))
+        )
         if self._state.set(channel_id, self._state.question(channel_id), None):
             self._views.publish(channel_id)
         return jobs
@@ -257,6 +262,10 @@ class AutoMirrorService:
                 self._repository.update_channel(channel_id, auto_mirror_asked=True)
         if question is None:
             total = missing_count(videos)
+            if channel.missing_left is not None and total < channel.missing_left:
+                # Fewer are missing than the user answered about: "more" counts from here.
+                self._repository.update_channel(channel_id, missing_left=total)
+                channel = replace(channel, missing_left=total)
             if total > MISSING_AGAIN_AT_MOST:
                 if channel.missing_left is None or total > channel.missing_left:
                     held = total
