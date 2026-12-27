@@ -33,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Both dates of every downloaded file, created and modified, are the moment the video became public on YouTube (for a premiere, when it was shown), and are read back to make sure. Finder sorts the folder in the order of the channel.
 - A download asks YouTube once: it is made from the lookup that planned its progress. The lookup is made again, and counted, when YouTube refuses its stream links, and, as a safety net, when it is more than 5 minutes old as the download starts.
 - A download shows its progress in its row: the stage, the percent, the quality, the speed and the time left. The channel says "Mirroring 2 of 3". A synced video shows its quality and size, and has Play (in your own video player) and Show in Finder.
-- Cancel stops a download that waits, downloads or is being processed, and leaves nothing behind. A failed download says why in its row and offers Retry. If only the subtitles fail, the video is saved without them.
+- Cancel stops a download that waits, downloads or is being processed, and leaves nothing behind in the channel folder; a file it had already merged goes to the Trash. A failed download says why in its row and offers Retry. If only the subtitles fail, the video is saved without them.
 - The details panel of a video: its file, formats, dates, description and chapters, with Play, Show in Finder and Open on YouTube.
 - When the exact date of a video arrives, it replaces the approximate one with a short highlight.
 - Removing a channel offers "Keep the files" or "Delete the files". Deleting moves only the files yt-mirror made to the Trash, says how many and how much room, and leaves your own files in the folder.
@@ -67,6 +67,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 - A finished video file is never deleted for good, on any path: a cleanup that finds one in a temp folder sends it to the Trash, or keeps it in view as an old copy when the Trash refuses. A merged file that a cancel or a failure left now goes to the Trash.
 - A drive unplugged in the middle of a re-download, a cancel followed by a new re-download, a rename after a new title, a second channel in the same folder and removing a channel no longer lose or hide the old file. On exFAT, a quit in the middle of a move no longer leaves an empty file under the name.
+- Removing a channel is refused, and says so, while its drive is not connected and one of its downloads had begun or a re-download of it is not finished: what they left would stay hidden on the drive. Once the drive is back, the removal goes through and cleans up first.
 - After "Mirror them again", the next check no longer asks about the same missing files again.
 - A change of a video that arrives while its list loads again is no longer lost.
 - Downloads into a library on an exFAT drive, as many external drives and USB sticks shared with Windows are, failed at the last step with "The folder is not available": exFAT cannot rename a file in the safe way the app used. Every move into a channel folder now works there too, and on HFS+, never taking the name of another file.

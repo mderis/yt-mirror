@@ -20,9 +20,16 @@ from ytmirror.core.naming import HIDDEN_DIR, TEMP_DIR
 VIDEO_FILE_ENDINGS = (".mkv", ".mp4", ".webm", ".mov", ".m4v", ".avi")
 """What the name of a video file ends in (R-CH-06), compared without regard to case."""
 
-_PARTIAL_VIDEO = re.compile(r"(?P<id>[A-Za-z0-9_-]{11})\.(?:f[A-Za-z0-9_-]+|temp)\.[A-Za-z0-9]+")
+_PARTIAL_VIDEO = re.compile(
+    r"(?P<id>[A-Za-z0-9_-]{11})(?:\.f[A-Za-z0-9_-]+(?:\.temp)?|\.temp)\.[A-Za-z0-9]+"
+)
 """A partial file of yt-dlp with a video ending: a stream of one format before the merge
-(``<id>.f<format>.<ext>``), or a file ffmpeg writes (``<id>.temp.<ext>``)."""
+(``<id>.f<format>.<ext>``), or a file ffmpeg writes (``<id>.temp.<ext>``, and
+``<id>.f<format>.temp.<ext>`` when it fixes one stream up)."""
+
+_APPLE_DOUBLE = "._"
+"""The start of the name of a file macOS keeps metadata in on volumes without extended
+attributes, as exFAT: ``._<name>``. It holds no video."""
 
 
 def finished_video_file(name: str, video_id: str | None = None) -> bool:
@@ -37,7 +44,7 @@ def finished_video_file(name: str, video_id: str | None = None) -> bool:
         video_id: The video of the job whose temp folder it is in, when known.
             Without it, the partial file of any video ID counts as partial.
     """
-    if not name.lower().endswith(VIDEO_FILE_ENDINGS):
+    if not name.lower().endswith(VIDEO_FILE_ENDINGS) or name.startswith(_APPLE_DOUBLE):
         return False
     partial = _PARTIAL_VIDEO.fullmatch(name)
     return partial is None or (video_id is not None and partial["id"] != video_id)

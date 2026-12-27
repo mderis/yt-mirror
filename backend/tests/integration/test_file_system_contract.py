@@ -11,7 +11,12 @@ import pytest
 from tests.fixtures.fakes.file_system import FakeFileSystem
 from ytmirror.adapters.filesystem_mac import MacFileSystem
 from ytmirror.core.errors import AppError, ErrorCode
-from ytmirror.ports.file_system import VIDEO_FILE_ENDINGS, FileDates, FileSystem
+from ytmirror.ports.file_system import (
+    VIDEO_FILE_ENDINGS,
+    FileDates,
+    FileSystem,
+    finished_video_file,
+)
 
 
 @dataclass(frozen=True)
@@ -559,3 +564,31 @@ def test_a_test_can_give_every_disk_its_free_space(tmp_path: Path) -> None:
 
     assert files.disk_of(tmp_path).free_bytes == 9_000_000_000
     assert MacFileSystem(free_bytes=lambda: None).disk_of(tmp_path).free_bytes > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "finished"),
+    [
+        ("a1B2c3D4e5F.mkv", True),
+        ("My video.mkv", True),
+        ("My video (old copy).MP4", True),
+        ("old-01JD0000000000000000000001.mkv", True),
+        ("a1B2c3D4e5F.f399.mp4", False),
+        ("a1B2c3D4e5F.f251-1.webm", False),
+        ("a1B2c3D4e5F.temp.mkv", False),
+        ("a1B2c3D4e5F.f399.temp.mp4", False),
+        ("a1B2c3D4e5F.f399.mp4.part", False),
+        ("a1B2c3D4e5F.jpg", False),
+        ("._a1B2c3D4e5F.mkv", False),
+        ("._My video.mkv", False),
+    ],
+)
+def test_what_counts_as_a_finished_video_file_in_a_temp_folder(name: str, finished: bool) -> None:
+    """R-QA-09, D-097: every video name counts, except clear partial files and exFAT metadata."""
+    assert finished_video_file(name) is finished
+
+
+def test_a_partial_file_of_another_video_counts_as_finished() -> None:
+    """R-QA-09: in the temp folder of a known video, only its own partial files are partial."""
+    assert finished_video_file("a1B2c3D4e5F.f399.mp4", "a1B2c3D4e5F") is False
+    assert finished_video_file("zzzzzzzzzzz.f399.mp4", "a1B2c3D4e5F") is True

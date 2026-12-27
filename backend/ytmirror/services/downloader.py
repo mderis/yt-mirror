@@ -1230,11 +1230,15 @@ class DownloaderService:
             wait_s: How long to wait for a running download to end.
 
         Raises:
-            AppError: ``CHANNEL_BUSY`` when a download did not end in time.
+            AppError: ``CHANNEL_BUSY`` when a download did not end in time, or
+                ``FOLDER_UNAVAILABLE`` when a re-download of the channel could not be
+                settled, or a download of it had written files into a folder that
+                cannot be reached now, as on a drive that is not connected (R-QA-09).
         """
         with self._wake:
             self._closed.add(channel_id)
         try:
+            self._refuse_while_files_wait(channel_id)
             if not self.cancel_channel(channel_id, wait_s):
                 # Never remove while a tool may still write in the folder.
                 raise AppError(
@@ -1244,10 +1248,47 @@ class DownloaderService:
             # A re-download's marker goes with the channel: its old file is put back or
             # sent to the Trash first, while the marker still tells where it is (R-QA-09).
             self.settle_replacing_of(channel_id)
+            if any(video.replacing for video in self._repository.videos(channel_id)):
+                raise AppError(
+                    ErrorCode.FOLDER_UNAVAILABLE,
+                    {"channel": channel_id, "reason": "a re-download waits for its folder"},
+                )
+            channel = self._repository.channel(channel_id)
+            if channel is not None:
+                # What the channel's downloads left in its temp folders goes now, while
+                # a cleanup can still find it: a finished file to the Trash (R-QA-09).
+                with self._file_lock:
+                    self._clean_markers([channel])
+                    self._sweep_temp_folders([channel])
             yield
         finally:
             with self._wake:
                 self._closed.discard(channel_id)
+
+    def _refuse_while_files_wait(self, channel_id: str) -> None:
+        """Refuse a removal while files of a download wait in a folder out of reach (R-QA-09).
+
+        A download that began to write keeps its temp folder while it waits for its
+        folder (R-QU-11). Only a cleanup of a channel that is still there reaches that
+        folder once the drive is back: the channel stays until then. Nothing is
+        stopped yet, so a later attempt finds the same download and decides alike.
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE``.
+        """
+        channel = self._repository.channel(channel_id)
+        if channel is None or self._files.folder_exists(self._views.folder_of(channel)):
+            return
+        for job in self._jobs.jobs(ACTIVE_STATES):
+            video = self._repository.video(job.video_id)
+            if job.started_at is not None and video is not None and video.channel_id == channel_id:
+                raise AppError(
+                    ErrorCode.FOLDER_UNAVAILABLE,
+                    {
+                        "channel": channel_id,
+                        "reason": "files of a download wait in a folder that cannot be reached",
+                    },
+                )
 
     def file_of(self, video_id: str) -> Path:
         """Return the file of a synced video (R-UI-10).
@@ -1440,7 +1481,7 @@ class DownloaderService:
                 )
                 log.info(
                     "download.cancelled",
-                    msg="Download cancelled. Its temp files were deleted",
+                    msg="Download cancelled. Partial files were deleted, a finished file trashed",
                     duration_ms=self._ms_since(started),
                 )
             elif isinstance(error, AppError):
@@ -1808,6 +1849,8 @@ class DownloaderService:
             raise AppError(ErrorCode.DATES_NOT_APPLIED, {"reason": "YouTube gave no exact time"})
         self._files.set_dates(result.file, published)
         self._verify_dates(result.file, published, log)
+        # Read here, not after the change of places: a drive that goes then reads as 0.
+        size = self._files.size_of(result.file)
         side = self._side_data_of(result)
         if self._is_cancelled(job.id):
             raise DownloadCancelledError("cancelled before the file was put in its place")
@@ -1848,7 +1891,7 @@ class DownloaderService:
                     last_error_code=None,
                     last_error_at=None,
                     attempts=0,
-                    file_size=self._files.size_of(old),
+                    file_size=size,
                 )
                 self._jobs.record(job, renewed)
             except Exception:
@@ -2059,10 +2102,17 @@ class DownloaderService:
 
         Returns:
             Whether the file left the temp folder.
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` when the folder cannot be reached: the
+                file stays where it is, for a later cleanup.
         """
         try:
             self._files.trash(file)
         except (AppError, OSError) as error:
+            if not self._files.folder_exists(folder):
+                # Not a refusal: the drive went. The file waits for it (R-QA-09).
+                raise AppError(ErrorCode.FOLDER_UNAVAILABLE, {"file": str(file)}) from error
             log.warning(
                 "file.trash_failed",
                 msg="A video file could not go to the Trash. It is kept as an old copy",
@@ -2139,7 +2189,10 @@ class DownloaderService:
             if finished_video_file(name, None if video is None else video.id) and (
                 self._files.size_of(work / name) > 0
             ):
-                kept = not self._dispose(work / name, folder, video, log) or kept
+                try:
+                    kept = not self._dispose(work / name, folder, video, log) or kept
+                except AppError:
+                    return False
         if kept:
             log.warning(
                 "download.temp_left",

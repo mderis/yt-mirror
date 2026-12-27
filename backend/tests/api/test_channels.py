@@ -655,3 +655,26 @@ def test_auto_mirror_is_turned_on_and_answered_through_the_api(api: Api) -> None
     assert len(jobs) == 5
     left = client.post(f"/api/channels/{SMALL_ID}/missing/leave").json()
     assert left["missing_held"] is None
+
+
+def test_the_old_copies_are_named_in_the_channel_and_their_notice_is_dismissed(api: Api) -> None:
+    """R-QA-09, D-097: the payload lists the old copies; dismissing keeps the files."""
+    assert api.world is not None
+    world = api.world
+    world.add_and_list()
+    world.downloader.mirror(["sm000000005"])
+    world.download_all()
+    world.files.refuse_trash = True
+    world.downloader.redownload(["sm000000005"])
+    world.download_all()
+    client = api.signed_in_client()
+
+    shown = client.get(f"/api/channels/{SMALL_ID}").json()
+    dismissed = client.post(f"/api/channels/{SMALL_ID}/old-copies/dismiss")
+    unknown = client.post("/api/channels/UCnothereatallnothere001/old-copies/dismiss")
+
+    assert shown["old_copies"] == ["Video 5 (old copy).mkv"]
+    assert dismissed.status_code == 200
+    assert dismissed.json()["old_copies"] == []
+    assert unknown.status_code == 404
+    assert world.files.exists(world.library / "Small Channel" / "Video 5 (old copy).mkv")

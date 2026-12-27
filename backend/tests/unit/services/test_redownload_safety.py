@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from tests.fixtures.world import BIG_ID, SMALL_ID, World, channel_file
 from ytmirror.core.channels import VideoStatus
+from ytmirror.core.errors import AppError, ErrorCode
 from ytmirror.core.jobs import JobState
 from ytmirror.services.channels import KeptReason
 
@@ -93,6 +94,9 @@ def all_settled(world: World, folder: Path) -> None:
     assert marker_of(world) is None
     dates = world.files.read_dates(folder / name_of(world))
     assert (dates.created, dates.modified) == (PUBLISHED, PUBLISHED)
+    video = world.repository.video(FIRST)
+    assert video is not None
+    assert video.file_size == world.files.size_of(folder / name_of(world))
 
 
 def run_all(world: World) -> None:
@@ -239,25 +243,27 @@ def test_removing_a_channel_settles_its_redownload_first(world: World) -> None:
     assert world.files.trashed[0].name == "Video 5.mkv"
 
 
-def test_a_channel_removed_while_its_drive_is_away_and_added_again_loses_nothing(
-    world: World,
-) -> None:
-    """R-QL-06, R-QA-09, R-CH-32, D-097: the sweep needs no marker to keep a finished file.
+def test_a_channel_whose_redownload_cannot_be_settled_is_not_removed(world: World) -> None:
+    """R-CH-32, R-QA-09, D-097: the marker never goes with the channel while the drive is away.
 
-    High 4: removing and adding the channel again dropped the marker, and the sweep of
-    the channel added again took the temp folder with the old file.
+    High 4: removing the channel took the marker, and the old file stayed in its temp folder.
     """
     world.downloader.cancel(disconnect_after_swap(world))
-    world.channels.remove(SMALL_ID, keep_files=True)
+
+    with pytest.raises(AppError) as refused:
+        world.channels.remove(SMALL_ID, keep_files=True)
+
+    assert refused.value.code is ErrorCode.FOLDER_UNAVAILABLE
+    assert world.repository.channel(SMALL_ID) is not None
+    assert marker_of(world) is not None
+
     world.files.disconnected.clear()
+    world.channels.remove(SMALL_ID, keep_files=True)
 
-    world.add_and_list()
-    world.new_downloader().start()
-
+    assert world.repository.channel(SMALL_ID) is None
     assert world.files.destroyed == []
     assert hidden_video_files(world, folder_of(world)) == []
-    # Its job went with the channel: it reaches the Trash under the name it had there.
-    assert [path.name for path in world.files.trashed] == [f"{FIRST}.mkv"]
+    assert world.files.trashed[0].name == "Video 5.mkv"
 
 
 def exfat(world: World) -> Path:
@@ -608,4 +614,28 @@ def test_a_drive_that_goes_as_the_old_file_is_looked_for_never_ends_the_job(
     assert world.jobs.job(job.id).state is JobState.DONE  # type: ignore[union-attr]
     assert world.files.file_id(folder / name_of(world)) != old
     assert visible_videos(world) == ["Video 5.mkv"]
+    all_settled(world, folder)
+
+
+def test_an_end_while_the_old_file_took_its_own_name_still_trashes_it_under_that_name(
+    world: World,
+) -> None:
+    """R-QL-06, R-QA-09, D-093: the reservation in the job's temp folder goes first."""
+    folder = exfat(world)
+    work_name = "Video 5.mkv"
+
+    def end_at_naming(step: str, path: Path) -> None:
+        if step == "rename" and path.name == work_name and ".yt-mirror" in path.parts:
+            raise Killed
+
+    world.downloader.redownload([FIRST])
+    world.files.before = end_at_naming
+    with pytest.raises(Killed):
+        world.downloader.work_once()
+    world.files.before = lambda _step, _path: None
+
+    world.new_downloader().start()
+
+    assert [path.name for path in world.files.trashed] == [work_name]
+    assert empty_files(world, folder) == []
     all_settled(world, folder)
