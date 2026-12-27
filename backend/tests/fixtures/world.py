@@ -314,7 +314,10 @@ class FakeDownload:
             raise SubtitlesFailedError("the subtitles failed")
         # The file carries its video ID, as the tag of a real download does (R-MD-01).
         self._files.add_files(
-            request.work_folder, [f"{request.video_id}.mkv"], data=own_file(request.video_id)
+            request.work_folder,
+            [f"{request.video_id}.mkv"],
+            data=own_file(request.video_id),
+            finished=True,
         )
         if not self.no_thumbnail:
             self._files.add_files(

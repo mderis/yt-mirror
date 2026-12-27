@@ -60,12 +60,11 @@ from ytmirror.core.jobs import (
     VideoUpdated,
 )
 from ytmirror.core.media import MediaFacts, verification_problem
-from ytmirror.core.naming import HIDDEN_DIR, TEMP_DIR, video_file_name
+from ytmirror.core.naming import HIDDEN_DIR, TEMP_DIR, old_copy_name, video_file_name
 from ytmirror.core.quality import effective_quality
 from ytmirror.core.queue import (
     GB,
     HAND_JOBS_PER_ACTION,
-    RETRY_DELAYS_S,
     DiskGuardPause,
     QueueChanged,
     QueueSummary,
@@ -76,7 +75,12 @@ from ytmirror.core.queue import (
 from ytmirror.core.status import InvalidTransitionError, StatusChange, change_status
 from ytmirror.ports.catalogue_repository import CatalogueRepository
 from ytmirror.ports.clock import Clock
-from ytmirror.ports.file_system import JOB_ID, FileSystem, SwapNotSupportedError
+from ytmirror.ports.file_system import (
+    JOB_ID,
+    FileSystem,
+    SwapNotSupportedError,
+    finished_video_file,
+)
 from ytmirror.ports.job_repository import JobRepository
 from ytmirror.ports.media_tools import MediaTools
 from ytmirror.services.channel_views import ChannelViews
@@ -1216,7 +1220,8 @@ class DownloaderService:
     def channel_closed(self, channel_id: str, wait_s: float = 30.0) -> Generator[None]:
         """Keep the downloads of a channel stopped while it is removed (R-CH-32).
 
-        On entry its downloads are cancelled and waited for. Until the exit no
+        On entry its downloads are cancelled and waited for, and its re-downloads
+        left over are undone or finished (``settle_replacing_of``). Until the exit no
         download of the channel is put in line and no side file is written in
         its folder, so nothing the removal moved to the Trash comes back.
 
@@ -1236,6 +1241,9 @@ class DownloaderService:
                     ErrorCode.CHANNEL_BUSY,
                     {"channel": channel_id, "reason": "a download did not stop in time"},
                 )
+            # A re-download's marker goes with the channel: its old file is put back or
+            # sent to the Trash first, while the marker still tells where it is (R-QA-09).
+            self.settle_replacing_of(channel_id)
             yield
         finally:
             with self._wake:
@@ -1327,16 +1335,19 @@ class DownloaderService:
             )
             return
         place = self._place_of(channel, job)
-        marker = Replacing.of(video.replacing)
-        if marker is not None and marker.job == job.id and self._files.folder_exists(place.folder):
-            # A re-download that a quit, a crash or the Trash cut off: it is undone or
-            # finished, never downloaded again over a waiting old file (D-093).
-            with self._file_lock:
-                self._finish_replacing(video, place.folder)
+        if video.replacing and self._files.folder_exists(place.folder):
+            # A re-download that a quit, a crash or a drive cut off is undone or finished
+            # first, this job's or an earlier one's: never downloaded again over its old
+            # file, never a second marker over the first (D-093, R-QA-09).
+            marker = Replacing.of(video.replacing)
+            try:
+                with self._file_lock:
+                    self._finish_replacing(video, place.folder)
+            except (AppError, OSError) as error:
+                self._not_settled(job, video, channel, error, log)
+                return
             video = self._repository.video(job.video_id) or video
-            if marker.step is ReplaceStep.AWAY:
-                if Replacing.of(video.replacing) is not None:
-                    self._wait_to_put_away(job, log)
+            if marker is not None and marker.job == job.id and marker.step is ReplaceStep.AWAY:
                 return
         if not self._files.folder_exists(place.folder):
             # The drive is away, or the folder is gone: the downloads of the channel wait
@@ -1442,6 +1453,28 @@ class DownloaderService:
             if not keep_work:
                 self._remove_work(job, place, log)
 
+    def _not_settled(
+        self,
+        job: Job,
+        video: Video,
+        channel: Channel,
+        error: Exception,
+        log: FilteringBoundLogger,
+    ) -> None:
+        """A re-download left over could not be settled before this job: its marker stays.
+
+        While a place cannot be reached, the job waits for the folder (R-QU-11).
+        Otherwise it fails, so that it never runs again and again; a later cleanup
+        tries the marker again (R-QA-09).
+        """
+        if isinstance(error, AppError) and error.code is ErrorCode.FOLDER_UNAVAILABLE:
+            self._folder_away(channel.id, log)
+            return
+        code = error.code if isinstance(error, AppError) else ErrorCode.INTERNAL
+        self._cleanup_failed(video.id, error, job_id=job.id)
+        failed = replace(job, error_code=code)
+        self._end(failed, video, JobState.FAILED, None, "failed")
+
     def _was_abandoned(self, job_id: str) -> bool:
         with self._wake:
             return job_id in self._abandoned
@@ -1469,19 +1502,12 @@ class DownloaderService:
 
         The folder stays for the sweep of the next start (R-FI-03): a cancel the user
         asked for never turns into an error because of it. The folder of a re-download
-        whose marker names it may hold the old file: it is never removed (D-093).
+        whose marker names it may hold the old file: it is never removed (D-093). A
+        finished video file in it goes to the Trash first, never away (R-QA-09).
         """
         if self._holds_old_file(job.id, job.video_id):
             return
-        try:
-            self._files.remove_temp_folder(place.work)
-        except (AppError, OSError, ValueError) as error:
-            log.warning(
-                "download.temp_left",
-                msg="The temp folder of a download could not be removed. The next start removes it",
-                folder=str(place.work),
-                error_code=getattr(error, "code", ErrorCode.INTERNAL).value,
-            )
+        self._clear_work(place.work, place.folder, self._repository.video(job.video_id), log)
 
     def _failed_unexpectedly(
         self,
@@ -1549,7 +1575,7 @@ class DownloaderService:
                 msg="The subtitles failed. The video is downloaded again without them",
                 reason=str(failure),
             )
-            self._files.remove_temp_folder(place.work)
+            self._start_over(video, place, log)
             self._files.make_folder(place.work, inside=place.folder)
             return self._ask(
                 job,
@@ -1571,7 +1597,7 @@ class DownloaderService:
         if not self._files.folder_exists(place.work):
             return
         if self._files.exists(place.work / f"{video.id}.mkv"):
-            self._files.remove_temp_folder(place.work)
+            self._start_over(video, place, log)
             log.info("download.resumed", msg="A download stopped while processed starts over")
             return
         log.info(
@@ -1579,6 +1605,19 @@ class DownloaderService:
             msg="A stopped download continues from its partial files",
             formats=job.formats,
         )
+
+    def _start_over(self, video: Video, place: _Place, log: FilteringBoundLogger) -> None:
+        """Empty the temp folder of a job that starts over; a finished file goes first.
+
+        Raises:
+            AppError: When a finished video file could not leave it (R-QA-09): the
+                job does not download into a folder that still holds one.
+        """
+        if not self._clear_work(place.work, place.folder, video, log):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                {"folder": str(place.work), "reason": "the temp folder could not be emptied"},
+            )
 
     def _chosen(self, job: Job, formats: str) -> None:
         """Keep the formats a download fetches, for when it continues after a stop (D-091).
@@ -1783,7 +1822,8 @@ class DownloaderService:
                 stored_video = current if current is not None else video
                 self._finish(job, stored_video, channel, place, result, log, started)
                 return
-            if not self._files.exists(old):
+            if not self._there(old, place.folder):
+                # Clearly gone, never only on a drive that went: finished as a download.
                 self._finish(job, current, channel, place, result, log, started)
                 return
             name = current.file_name
@@ -1815,12 +1855,9 @@ class DownloaderService:
                 # The old file goes back to its place, and the marker with it (D-093).
                 self._undo_replacing(current.id, marker, place.folder, name)
                 raise
-            away = self._put_old_away(renewed, place.folder, log)
-            if not away:
-                # Nothing took the old file: it waits where it is, and the job waits to
-                # try again; nothing removes it meanwhile (D-093, rule 7 of AGENTS.md).
-                self._wait_to_put_away(job, log)
-                return
+            # The Trash, or an old copy when the Trash refuses: never away for good, and
+            # never a wait without end (R-QA-09, D-097).
+            self._put_old_away(renewed, place.folder, log)
             done = replace(job, state=JobState.DONE, stage=None, finished_at=self._now())
             renewed = replace(renewed, replacing=None)
             stored = self._store_end(
@@ -1854,30 +1891,61 @@ class DownloaderService:
         try:
             self._files.swap(new, old)
         except SwapNotSupportedError:
-            # exFAT and many network volumes: by two moves, each never overwriting.
-            hidden = f".yt-mirror-old-{job.id}{old.suffix}"
-            marker = replace(marker, way=ReplaceWay.MOVE, hidden=hidden)
+            # exFAT and many network volumes: by two moves, each never overwriting. The
+            # old file waits in the temp folder of the job, the one place a cleanup
+            # guards (R-QA-09).
+            parked = f"old-{job.id}{old.suffix}"
+            marker = replace(marker, way=ReplaceWay.MOVE, parked=parked)
             self._jobs.record(job, replace(video, replacing=marker.text()))
-            if not self._files.move(old, place.folder / hidden):
-                raise AppError(ErrorCode.INTERNAL, {"reason": "the hidden name is taken"}) from None
+            if not self._files.move(old, place.work / parked):
+                raise AppError(ErrorCode.INTERNAL, {"reason": "the parked name is taken"}) from None
+            # From here an empty file under the name is the app's own reservation.
+            marker = replace(marker, naming=True)
+            self._jobs.record(job, replace(video, replacing=marker.text()))
             if not self._files.move(new, old):
                 raise AppError(ErrorCode.INTERNAL, {"reason": "the name was taken"}) from None
         return marker
 
-    def _old_place(self, marker: Replacing, folder: Path, video_id: str) -> Path:
-        """Where the old file of a re-download waits once the new one has its name."""
-        if marker.way is ReplaceWay.MOVE and marker.hidden is not None:
-            return folder / marker.hidden
-        return folder / HIDDEN_DIR / TEMP_DIR / marker.job / f"{video_id}.mkv"
+    def _there(self, path: Path, root: Path) -> bool:
+        """Return whether a file or folder is there, telling "gone" from "not reachable".
 
-    def _find_old(self, video: Video, marker: Replacing, folder: Path) -> Path | None:
-        """Find the old file of a re-download wherever a step, or a crash, left it."""
+        False only when it is clearly gone: it, or a folder above it inside ``root``,
+        is not there in a folder that can be reached (R-QA-09).
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` when it cannot be told, as on a drive that
+                is not connected. A caller then keeps its marker and its job.
+        """
+        if self._files.exists(path):
+            return True
+        place = path
+        while place != root and place.is_relative_to(root):
+            if self._files.is_gone(place):
+                return False
+            place = place.parent
+        raise AppError(ErrorCode.FOLDER_UNAVAILABLE, {"file": str(path)})
+
+    def _find_old(
+        self, video_id: str, marker: Replacing, folder: Path, name: str | None
+    ) -> Path | None:
+        """Find the old file of a re-download by its identity, wherever a step left it.
+
+        It is looked for under the name (when given), at its parked place, and among
+        every file of the temp folder of the job: a rename of the video meanwhile
+        never makes it be taken for gone. None means it is clearly not there.
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` when a place cannot be reached.
+        """
         work = folder / HIDDEN_DIR / TEMP_DIR / marker.job
-        places = [self._old_place(marker, folder, video.id), work / f"{video.id}.mkv"]
-        if video.file_name is not None:
-            places.append(work / video.file_name)
-        for place in places:
-            if self._files.exists(place) and self._files.file_id(place) == marker.old:
+        places: list[Path] = [] if name is None else [folder / name]
+        if marker.parked is not None:
+            places.append(work / marker.parked)
+        places.append(work / f"{video_id}.mkv")
+        if self._there(work, folder):
+            places += [work / found for found in self._files.list_folder(work)]
+        for place in dict.fromkeys(places):
+            if self._there(place, folder) and self._files.file_id(place) == marker.old:
                 return place
         return None
 
@@ -1885,117 +1953,236 @@ class DownloaderService:
         """Put the old file of a re-download back under its name, and clear the marker.
 
         Called under the files lock. Each step looks at what is there, so it can
-        follow a crash at any point of the change of places. When the old file
-        cannot be put back, the marker stays and the next start tries again.
+        follow a quit at any point of the change of places. The marker is cleared
+        only once the old file is seen under its name, or is clearly gone. While a
+        place cannot be reached, or the old file cannot be put back, the marker
+        stays and a later start or cleanup tries again (R-QA-09).
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` while a place cannot be reached, or the
+                error of a step that failed. The marker stays.
         """
         target = folder / name
-        parked = self._old_place(marker, folder, video_id)
         work = folder / HIDDEN_DIR / TEMP_DIR / marker.job
-        here = self._files.exists(target)
-        if self._files.exists(parked) and self._files.file_id(parked) == marker.old:
-            if marker.way is ReplaceWay.SWAP:
-                if here:
-                    self._files.swap(parked, target)
+        old = self._find_old(video_id, marker, folder, name)
+        if old is None:
+            _log.warning(
+                "file.kept",
+                msg="The old file of a re-download that did not finish is not there any more",
+                job_id=marker.job,
+                video_id=video_id,
+            )
+        elif old != target:
+            swapped = False
+            if self._there(target, folder):
+                if marker.way is ReplaceWay.SWAP:
+                    self._files.swap(old, target)
+                    swapped = True
+                elif marker.naming and self._files.size_of(target) == 0:
+                    # A quit between reserving the name and the rename: the empty file
+                    # is the app's own, as the marker shows (D-093, R-QA-09).
+                    self._files.remove_placeholder(target)
                 else:
-                    self._files.move(parked, target)
-            else:
-                if here and self._files.file_id(target) != marker.old:
                     # The new file goes back to the temp folder of its job.
-                    self._files.make_folder(work, inside=folder)
-                    if not self._files.move(target, work / f"{video_id}.mkv"):
+                    back = work / f"{video_id}.mkv"
+                    if self._there(back, folder):
+                        back = work / f"new-{marker.job}.mkv"
+                    if not self._files.move(target, back):
                         raise AppError(ErrorCode.INTERNAL, {"reason": "the temp name is taken"})
-                if not self._files.move(parked, target):
-                    raise AppError(ErrorCode.INTERNAL, {"reason": "the name is taken"})
+            if not swapped and not self._files.move(old, target):
+                raise AppError(ErrorCode.INTERNAL, {"reason": "the name is taken"})
+            if self._files.file_id(target) != marker.old:
+                raise AppError(ErrorCode.INTERNAL, {"reason": "the old file is not back"})
             _log.info(
                 "download.replaced",
                 msg="A re-download that did not finish was undone: the old file is back",
                 job_id=marker.job,
                 video_id=video_id,
             )
+        self._remove_parked_reservation(marker, folder)
         self._jobs.clear_replacing(video_id)
 
-    def _put_old_away(self, video: Video, folder: Path, log: FilteringBoundLogger) -> bool:
+    def _remove_parked_reservation(self, marker: Replacing, folder: Path) -> None:
+        """Remove the empty file a quit left at the parked name of the marker (R-QA-09)."""
+        if marker.parked is None:
+            return
+        parked = folder / HIDDEN_DIR / TEMP_DIR / marker.job / marker.parked
+        if (
+            self._there(parked, folder)
+            and self._files.size_of(parked) == 0
+            and self._files.file_id(parked) != marker.old
+        ):
+            self._files.remove_placeholder(parked)
+
+    def _put_old_away(self, video: Video, folder: Path, log: FilteringBoundLogger) -> None:
         """Move the old file of a re-download to the Trash, never deleting it for good.
 
         Called under the files lock, with the marker at its last step. When the
-        Trash refuses, the file is kept in the hidden folder of the channel under a
-        name of its own for the job. An old file that is not there any more is gone
+        Trash refuses, the old file becomes an old copy, visible in the channel
+        folder (``_dispose``, R-QA-09). An old file that is clearly gone is gone
         already.
 
-        Returns:
-            Whether the old file left the place it waited in.
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` while a place cannot be reached: the
+                marker stays, and the job with it.
         """
         marker = Replacing.of(video.replacing)
         if marker is None:
-            return True
-        old = self._find_old(video, marker, folder)
+            return
+        old = self._find_old(video.id, marker, folder, None)
         if old is None:
-            return True
+            return
         if video.file_name is not None and old.name != video.file_name:
-            # It reaches the Trash under the name the user knew, never a hidden one.
+            # It reaches the Trash under the name the user knew, never another one.
             named = folder / HIDDEN_DIR / TEMP_DIR / marker.job / video.file_name
             try:
-                self._files.make_folder(named.parent, inside=folder)
-                if self._files.move(old, named):
+                if self._there(named, folder) and self._files.size_of(named) == 0:
+                    # The reservation of this very move, which a quit left in the temp
+                    # folder of the job the marker names (D-093, R-QA-09).
+                    self._files.remove_placeholder(named)
+                if not self._there(named, folder) and self._files.move(old, named):
                     old = named
-            except AppError, OSError:
+            except AppError, OSError, ValueError:
                 pass
+        self._dispose(old, folder, video, log)
+
+    def _dispose(
+        self, file: Path, folder: Path, video: Video | None, log: FilteringBoundLogger
+    ) -> bool:
+        """Send a finished video file of a temp folder to the Trash, never away for good.
+
+        When the Trash refuses, as on a drive without one, the file moves into the
+        channel folder under a visible, free name ("<title> (old copy).mkv"), with
+        the move that never overwrites, and the channel shows a notice naming it.
+        The app no longer treats it as the video. Only when that move fails too does
+        it stay where it is, with a warning; no cleanup deletes it (R-QA-09, D-097).
+
+        Returns:
+            Whether the file left the temp folder.
+        """
         try:
-            self._files.trash(old)
+            self._files.trash(file)
         except (AppError, OSError) as error:
             log.warning(
                 "file.trash_failed",
-                msg="The old file of a re-download could not go to the Trash. It is kept",
+                msg="A video file could not go to the Trash. It is kept as an old copy",
+                file=str(file),
                 error_code=getattr(error, "code", ErrorCode.PERMISSION_DENIED).value,
             )
         else:
+            log.info("file.trashed", msg="A video file went to the Trash", file=str(file))
             return True
-        kept = folder / HIDDEN_DIR / f"{video.id}.replaced-{marker.job}{old.suffix}"
+        video_id = "" if video is None else video.id
+        title = file.stem if video is None else video.title
+        name = ""
         try:
-            if self._files.move(old, kept):
-                return True
-        except AppError, OSError:
-            pass
-        log.error(
-            "file.trash_failed",
-            msg="The old file of a re-download waits where it is. It is tried again later",
-            error_code=ErrorCode.PERMISSION_DENIED.value,
-            file=str(old),
-        )
-        return False
-
-    def _wait_to_put_away(self, job: Job, log: FilteringBoundLogger) -> None:
-        """The old file could not go anywhere: the job waits, to try again later (D-093)."""
-        until = self._now() + RETRY_DELAYS_S[0]
-        self._jobs.record(
-            replace(job, state=JobState.WAITING, stage=None, not_before=until, by_hand=False)
-        )
+            with self._file_lock:
+                taken = [
+                    *self._files.file_names(folder),
+                    *self._names_tracked_in(folder, video_id),
+                ]
+                name = old_copy_name(title, video_id, taken)
+                moved = self._files.move(file, folder / name)
+        except (AppError, OSError, ValueError) as error:
+            moved, reason = False, str(error)
+        else:
+            reason = "a file of that name is there"
+        if not moved:
+            log.error(
+                "file.kept",
+                msg="A video file the Trash refused could not be kept visible. It stays",
+                file=str(file),
+                reason=reason,
+            )
+            return False
+        owner = self._channel_of_folder(folder) if video is None else video.channel_id
+        if owner is not None:
+            self._repository.add_old_copy(owner, name, video.id if video is not None else None)
+            self._views.publish(owner)
         log.warning(
-            "download.retry",
-            msg="The old file of a re-download waits for the Trash. It is tried again",
-            reason="trash",
-            retry_at=until,
+            "file.old_copy",
+            msg="A video file the Trash refused is kept as an old copy in the channel folder",
+            file=name,
+            channel_id=owner,
         )
+        return True
+
+    def _channel_of_folder(self, folder: Path) -> str | None:
+        """The first channel whose folder this is, for a file of no known video."""
+        for channel in self._repository.channels():
+            if self._views.folder_of(channel) == folder:
+                return channel.id
+        return None
+
+    def _clear_work(
+        self, work: Path, folder: Path, video: Video | None, log: FilteringBoundLogger
+    ) -> bool:
+        """Remove a temp folder of a job, its finished video files going first (R-QA-09).
+
+        Partial files go with the folder. A finished video file, or one that cannot
+        be told apart, goes to the Trash or becomes an old copy (``_dispose``);
+        when it can do neither, the folder stays with it. A folder that is not
+        there, or cannot be reached now, is left for a later cleanup.
+
+        Returns:
+            Whether nothing of the folder is left.
+        """
+        if not self._files.folder_exists(work):
+            return True
+        try:
+            names = self._files.list_folder(work)
+        except AppError:
+            return False
+        kept = False
+        for name in names:
+            # An empty file holds no video: it is the reservation of a move (D-093).
+            if finished_video_file(name, None if video is None else video.id) and (
+                self._files.size_of(work / name) > 0
+            ):
+                kept = not self._dispose(work / name, folder, video, log) or kept
+        if kept:
+            log.warning(
+                "download.temp_left",
+                msg="A temp folder stays: a finished video file in it could not leave",
+                folder=str(work),
+                error_code=ErrorCode.PERMISSION_DENIED.value,
+            )
+            return False
+        try:
+            self._files.remove_temp_folder(work)
+        except (AppError, OSError, ValueError) as error:
+            log.warning(
+                "download.temp_left",
+                msg="The temp folder of a download could not be removed. The next start removes it",
+                folder=str(work),
+                error_code=getattr(error, "code", ErrorCode.INTERNAL).value,
+            )
+            return False
+        return True
 
     def _finish_replacing(self, video: Video, folder: Path) -> None:
         """Take up a re-download a quit, a crash or a refusing Trash left (D-093).
 
         Called under the files lock. Before its new facts were stored, it is undone:
         the old file goes back under its name. After, it is finished: the old file
-        goes to the Trash, the marker is cleared and the job ends. A job that still
-        cannot put the old file away keeps its marker; nothing removes the file.
+        goes to the Trash, or becomes an old copy, the marker is cleared and the job
+        ends. While a place cannot be reached, the marker stays.
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` while a place cannot be reached, or the
+                error of a step of the undo. The marker stays.
         """
         marker = Replacing.of(video.replacing)
-        if marker is None or video.file_name is None:
+        if marker is None:
             if video.replacing:
                 self._jobs.clear_replacing(video.id)
             return
-        if marker.step is ReplaceStep.PLACING:
+        if marker.step is ReplaceStep.PLACING and video.file_name is not None:
             self._undo_replacing(video.id, marker, folder, video.file_name)
             return
         log = _log.bind(job_id=marker.job, video_id=video.id)
-        if not self._put_old_away(video, folder, log):
-            return
+        self._put_old_away(video, folder, log)
+        self._remove_parked_reservation(marker, folder)
         job = self._jobs.job(marker.job)
         if job is not None and job.state in ACTIVE_STATES:
             done = replace(job, state=JobState.DONE, stage=None, finished_at=self._now())
@@ -2008,6 +2195,22 @@ class DownloaderService:
             msg="A re-download a quit cut off was finished: the old file went to the Trash",
         )
         self._views.tell_video(video.id)
+
+    def settle_replacing_of(self, channel_id: str) -> None:
+        """Undo or finish the re-downloads of a channel, before it is removed (R-CH-32).
+
+        Its marker goes with the channel: the old file must be back under its name
+        or in the Trash first. One that cannot be settled now, on a drive that is
+        not connected or with a Trash that refuses, stays in its temp folder; the
+        cleanup of a channel added again with that folder sends it to the Trash,
+        without a marker (R-QA-09). A failure is logged and never stops the removal.
+
+        Args:
+            channel_id: The channel.
+        """
+        channel = self._repository.channel(channel_id)
+        if channel is not None:
+            self._settle_replacing([channel])
 
     def _settle_replacing(self, channels: Sequence[Channel] | None = None) -> None:
         """Undo or finish the re-downloads a quit, a crash or a refusing Trash left (D-093).
@@ -2117,7 +2320,7 @@ class DownloaderService:
     def _move_back(self, target: Path, place: _Place, log: FilteringBoundLogger) -> bool:
         """Move a file that was not recorded back to the temp folder. Returns whether it went."""
         try:
-            if self._files.move(target, place.work / "not-finished.mkv"):
+            if self._files.move(target, place.work / target.name):
                 return True
         except (AppError, OSError) as error:
             reason = str(error)
@@ -2544,27 +2747,31 @@ class DownloaderService:
 
         A quit can end a job before its temp folder went. Only a folder named
         like a job ID is removed, through the guard of ``remove_temp_folder``;
-        anything else in the temp folder stays.
+        anything else in the temp folder stays. A finished video file in it goes
+        to the Trash, or becomes an old copy, first (R-QA-09).
         """
         active = {job.id for job in self._jobs.jobs(ACTIVE_STATES)}
+        # The temp folder a re-download's marker names may hold the old file (D-093):
+        # the markers of every channel count, as channels can share a folder (R-FI-05).
+        held = {
+            marker.job
+            for text in self._jobs.replacing_markers()
+            for marker in (Replacing.of(text),)
+            if marker is not None
+        }
         for channel in self._repository.channels() if channels is None else channels:
-            # The temp folder a re-download's marker names may hold the old file (D-093).
-            held = {
-                marker.job
-                for video in self._repository.videos(channel.id)
-                for marker in (Replacing.of(video.replacing),)
-                if marker is not None
-            }
-            temp = self._views.folder_of(channel) / HIDDEN_DIR / TEMP_DIR
+            folder = self._views.folder_of(channel)
+            temp = folder / HIDDEN_DIR / TEMP_DIR
             if not self._files.folder_exists(temp):
                 continue
             for name in self._files.file_names(temp, hidden=True):
                 if not JOB_ID.fullmatch(name) or name in active or name in held:
                     continue
-                try:
-                    self._files.remove_temp_folder(temp / name)
-                except (AppError, OSError, ValueError) as error:
-                    self._cleanup_failed("", error, job_id=name)
+                job = self._jobs.job(name)
+                video = None if job is None else self._repository.video(job.video_id)
+                log = _log.bind(job_id=name, channel_id=channel.id)
+                # Without a marker too, a finished video file in it never goes for good.
+                if not self._clear_work(temp / name, folder, video, log):
                     continue
                 _log.info(
                     "download.temp_swept",
@@ -2574,8 +2781,26 @@ class DownloaderService:
                 )
 
     def _trash_own_download(self, video: Video, moved: Path) -> None:
-        """Move a file an interrupted download put in place to the Trash, if it is that video."""
-        if not self._files.exists(moved):
+        """Move a file an interrupted download put in place to the Trash, if it is that video.
+
+        Only a file clearly not there is taken as gone: on a drive that went, the
+        marker stays (R-QA-09). An empty file under the name is the reservation of
+        the move the marker names, which a quit left on a volume without a
+        no-overwrite rename (D-093): it is removed, as nothing else is in it.
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` when the folder cannot be reached, or the
+                error of the Trash.
+        """
+        if not self._there(moved, moved.parent):
+            return
+        if self._files.size_of(moved) == 0:
+            self._files.remove_placeholder(moved)
+            _log.info(
+                "file.trashed",
+                msg="The empty file a move left under the name of a download was removed",
+                file=str(moved),
+            )
             return
         try:
             own = self._media.probe(moved).tags.get("video_id") == video.id

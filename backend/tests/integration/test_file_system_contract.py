@@ -333,6 +333,44 @@ def test_only_the_temp_folder_of_a_job_is_ever_deleted(subject: Subject, tmp_pat
     assert subject.files.exists(channel / "Trailer.mkv") is True
 
 
+def test_a_temp_folder_with_a_finished_video_file_is_never_deleted(
+    subject: Subject, tmp_path: Path
+) -> None:
+    """R-QA-09, D-097: the last guard: a finished video file stops the deletion; parts do not."""
+    job_folder = tmp_path / "Ch" / ".yt-mirror" / "tmp" / "01JD0000000000000000000001"
+    parts = ["a1B2c3D4e5F.f399.mp4", "a1B2c3D4e5F.temp.mkv", "a1B2c3D4e5F.f251.webm.part"]
+    put_files(subject, job_folder, [*parts, "My video.mkv"])
+
+    with pytest.raises(ValueError, match="finished video file"):
+        subject.files.remove_temp_folder(job_folder)
+    with pytest.raises(ValueError, match="finished video file"):
+        subject.files.remove_partial_file(job_folder / "My video.mkv")
+    subject.files.remove_partial_file(job_folder / parts[0])
+
+    assert subject.files.exists(job_folder / "My video.mkv") is True
+    assert subject.files.exists(job_folder / parts[0]) is False
+
+
+def test_only_an_empty_file_is_removed_as_the_reservation_of_a_move(
+    subject: Subject, tmp_path: Path
+) -> None:
+    """R-QA-09, D-093: the empty file a quit left goes; a file with content is refused."""
+    folder = tmp_path / "Ch"
+    put_files(subject, folder, ["Full.mkv"])
+    if isinstance(subject.files, FakeFileSystem):
+        subject.files.add_files(folder, ["Empty.mkv"], data=b"")
+    else:
+        (folder / "Empty.mkv").write_bytes(b"")
+
+    subject.files.remove_placeholder(folder / "Empty.mkv")
+    subject.files.remove_placeholder(folder / "Gone.mkv")
+    with pytest.raises(ValueError, match="not an empty file"):
+        subject.files.remove_placeholder(folder / "Full.mkv")
+
+    assert subject.files.exists(folder / "Empty.mkv") is False
+    assert subject.files.exists(folder / "Full.mkv") is True
+
+
 def test_a_file_is_shown_in_finder_and_played(subject: Subject, tmp_path: Path) -> None:
     """R-UI-10: "Show in Finder" reveals the file, "Play" opens it with the default app."""
     put_files(subject, tmp_path, ["Trailer.mkv"])

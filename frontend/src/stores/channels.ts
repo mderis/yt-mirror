@@ -174,6 +174,11 @@ export const useChannelsStore = defineStore('channels', () => {
   }
 
   /** Leave the missing files of a channel missing, until more are missing (D-092). */
+  /** Dismiss the notice of the old copies the Trash refused; the files stay (R-QA-09). */
+  async function dismissOldCopies(channelId: string): Promise<void> {
+    apply(await api.dismissOldCopies(channelId))
+  }
+
   async function leaveMissing(channelId: string): Promise<void> {
     apply(await api.leaveMissing(channelId))
   }
@@ -272,6 +277,7 @@ export const useChannelsStore = defineStore('channels', () => {
     mirrorMissing,
     mirrorThemAgain,
     leaveMissing,
+    dismissOldCopies,
     check,
     cancelCheck,
     checkAll,

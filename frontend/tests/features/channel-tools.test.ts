@@ -355,6 +355,26 @@ describe('auto-mirror', () => {
     expect(app.requests()).not.toContain(`POST /api/channels/${CHANNEL_ID}/mirror-missing`)
   })
 
+  it('R-QA-09, D-097: an old copy the Trash refused is named until the notice is dismissed', async () => {
+    const app = await openWith(
+      [video(1)],
+      { old_copies: ['Video 1 (old copy).mkv'] },
+      {
+        [`POST /api/channels/${CHANNEL_ID}/old-copies/dismiss`]: jsonResponse(channel()),
+      },
+    )
+
+    const banner = part('[data-banner="old-copies"]')
+    expect(banner.textContent).toContain('An old copy could not go to the Trash')
+    expect(banner.textContent).toContain('Video 1 (old copy).mkv')
+    await fireEvent.click(within(banner).getByRole('button', { name: 'OK' }))
+
+    await waitFor(() =>
+      expect(app.requests()).toContain(`POST /api/channels/${CHANNEL_ID}/old-copies/dismiss`),
+    )
+    await waitFor(() => expect(document.querySelector('[data-banner="old-copies"]')).toBeNull())
+  })
+
   it('R-FB-03: many videos changed at once load the list of the open channel again', async () => {
     const app = await openWith([video(1)])
     const loads = (): number =>

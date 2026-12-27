@@ -88,6 +88,9 @@ class KeptReason(StrEnum):
     """The video ID inside could not be read: ffprobe failed, timed out or was stopped."""
     OUTSIDE_FOLDER = "outside_folder"
     """The path leads out of the channel folder through a symlink."""
+    OLD_COPY = "old_copy"
+    """An old copy the Trash refused earlier: the app no longer treats it as a video, and
+    leaves it to the user (R-QA-09, D-097)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -592,6 +595,19 @@ class ChannelsService:
             outside=tuple(outside),
         )
 
+    def dismiss_old_copies(self, channel_id: str) -> None:
+        """Dismiss the notice of the old copies of a channel; the files stay (R-QA-09).
+
+        Args:
+            channel_id: The channel ID.
+
+        Raises:
+            AppError: ``NOT_FOUND`` for an unknown channel.
+        """
+        self._known(channel_id)
+        self._repository.dismiss_old_copies(channel_id)
+        self._views.publish(channel_id)
+
     def remove(self, channel_id: str, *, keep_files: bool = True) -> RemovedChannel:
         """Remove a channel with its catalogue (R-CH-32).
 
@@ -694,6 +710,12 @@ class ChannelsService:
 
         found = self.files_to_trash(channel.id)
         kept += [(path, KeptReason.OUTSIDE_FOLDER) for path in found.outside]
+        # An old copy is the user's to delete: it stays, and is listed (R-QA-09).
+        kept += [
+            (folder / copy.file_name, KeptReason.OLD_COPY)
+            for copy in self._repository.old_copies(channel.id)
+            if self._files.exists(folder / copy.file_name)
+        ]
         for path in found.paths:
             owner = found.owners.get(path)
             carries = True if owner is None else self._carries(path, owner)

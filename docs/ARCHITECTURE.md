@@ -252,7 +252,7 @@ Every writer stores only the columns it owns, never a whole row it read earlier:
 | seen_in_first_listing | bool | false means it can be "new" (R-CH-15) |
 | file_name | text, null | Relative to the channel folder. Stored only when the video is recorded as synced |
 | placing_file | text, null | The marker of a file being moved into the channel folder: set before the move, cleared in the same write that records the video as synced, or once the file is known to be out of the folder (R-QA-06). Migration 0007 |
-| replacing | text, null | The marker of a re-download, as JSON: its job, the identity of the old file, the way the files change places (`swap` or `move`) and the step (`placing`, then `away` once the new file is stored). Set before anything moves, cleared only when the old file is in the Trash or the hidden folder. Nothing removes the temp folder of the job it names (R-QL-06, D-093). Migration 0011 |
+| replacing | text, null | The marker of a re-download, as JSON: its job, the identity of the old file, the way the files change places (`swap` or `move`), the step (`placing`, then `away` once the new file is stored), and for the way by two moves the parked name of the old file in the temp folder of the job and whether the move of the new file to the name began (`naming`). Set before anything moves, cleared only when the old file is back under its name, in the Trash, an old copy, or clearly gone; never while a place cannot be reached. Nothing removes the temp folder of the job it names, whichever channel's cleanup runs (R-QL-06, R-QA-09, D-093, D-097). Migration 0011 |
 | rename_from, rename_to | text, null | The marker of a rename after a new title (R-FN-06): set before the move, cleared in the same write that stores the new name. A rename the app's end interrupted is finished (the file is under the new name with this video's ID inside) or undone at the next check, whatever the title is by then. A check never writes these columns. Migration 0010 |
 | file_size | int, null | |
 | height | int, null | Downloaded height |
@@ -289,6 +289,9 @@ Append-only history required by R-LG-03: `id`, `video_id`, `at`, `from_status`, 
 
 ### pending_side_files
 A side file of a synced video that could not be written: `id`, `video_id` (removed with the video), `path` (relative to the channel folder), `data`, `created_at`, `updated_at`. Created by migration 0008. The downloader writes it again at start and after every job, and removes the row once it is written or its video is no longer synced.
+
+### old_copies
+A video file the Trash refused, kept visible in a channel folder (R-QA-09, D-097): `id`, `channel_id` (removed with the channel), `file_name` (in the channel folder), `video_id` (or null when no video was known), `dismissed` (the notice of the channel's page no longer names it), `created_at`. Created by migration 0012. The app never renames such a file or repairs its dates; "Delete the files" keeps it and lists it with the reason `old_copy`.
 
 ### exclude_rules
 `id`, `channel_id`, `kind` (`title_contains`, `shorter_than`), `value`, `enabled`.
@@ -549,6 +552,7 @@ All paths are under `/api`. Responses are JSON. Errors use one shape: `{ "error"
 | POST `/channels/check-all` | Check all channels |
 | POST `/channels/{id}/mirror-missing` | Queue everything eligible once, by hand (R-MI-04). From M5 |
 | PUT `/channels/{id}/auto-mirror`, POST `/channels/{id}/auto-mirror/answer`, POST `/channels/{id}/missing/mirror`, POST `/channels/{id}/missing/leave` | Turn auto-mirror on or off; answer the question before a large start (`mirror_all`, `only_new`, `turn_off`, D-095); queue the missing files again and nothing else ("Mirror them again"), or leave them missing (D-092). From M5 |
+| POST `/channels/{id}/old-copies/dismiss` | Dismiss the notice that names the old copies the Trash refused; the files stay (R-QA-09, D-097). From M5 |
 | POST `/channels/{id}/open-folder` | Open in Finder |
 | GET `/channels/{id}/videos` | The catalogue (all rows, compact fields) |
 | GET `/channels/{id}/avatar`, `/videos/{id}/thumbnail` | A cached picture, or `NOT_FOUND` at once when it is not cached (R-CH-16, D-067) |

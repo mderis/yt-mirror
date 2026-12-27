@@ -295,6 +295,9 @@ export const api = {
   answerAutoMirror: (channelId: string, answer: AutoMirrorAnswer): Promise<Channel> =>
     send<Channel>('POST', `/channels/${channelId}/auto-mirror/answer`, { answer }),
   /** Leave the missing files of a channel missing, until more are missing (D-092). */
+  /** Dismiss the notice of the old copies the Trash refused; the files stay (R-QA-09). */
+  dismissOldCopies: (channelId: string): Promise<Channel> =>
+    send<Channel>('POST', `/channels/${channelId}/old-copies/dismiss`),
   leaveMissing: (channelId: string): Promise<Channel> =>
     send<Channel>('POST', `/channels/${channelId}/missing/leave`),
   /** Remember list or grid for the whole app (R-UI-03). */

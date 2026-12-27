@@ -254,6 +254,28 @@ class Channel:
 
 
 @dataclass(frozen=True, slots=True)
+class OldCopy:
+    """A video file the Trash refused, kept visible in a channel folder (R-QA-09, D-097).
+
+    The app no longer treats it as the video: it is never renamed, its dates are
+    never repaired, and "Delete the files" keeps it and lists it.
+
+    Attributes:
+        channel_id: The channel whose folder holds it.
+        file_name: Its name in the channel folder.
+        video_id: The video it was a file of, or None when no video was known.
+        dismissed: Whether the user dismissed the notice that names it.
+        created_at: When it was kept.
+    """
+
+    channel_id: str
+    file_name: str
+    video_id: str | None
+    dismissed: bool
+    created_at: int
+
+
+@dataclass(frozen=True, slots=True)
 class Video:
     """One regular video of a channel (docs/ARCHITECTURE.md section 5).
 
@@ -401,6 +423,8 @@ class ChannelView:
             estimated size, while it waits for the user's answer (D-095), else None.
         missing_held: How many missing files auto-mirror waits for the user about
             (D-092), else None.
+        old_copies: The names of the old copies in the folder whose notice the user
+            has not dismissed (R-QA-09).
     """
 
     channel: Channel
@@ -418,6 +442,7 @@ class ChannelView:
     retry_at: int | None = None
     auto_mirror_question: tuple[int, int] | None = None
     missing_held: int | None = None
+    old_copies: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

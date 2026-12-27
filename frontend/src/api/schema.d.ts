@@ -314,6 +314,26 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/channels/{channel_id}/old-copies/dismiss': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Dismiss Old Copies
+     * @description Dismiss the notice of the old copies the Trash refused (R-QA-09).
+     */
+    post: operations['dismissOldCopies']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/channels/{channel_id}/open-folder': {
     parameters: {
       query?: never
@@ -1153,6 +1173,8 @@ export interface components {
      *             about (D-095), or None.
      *         missing_held: How many missing files auto-mirror waits for an answer about
      *             (D-092), or None.
+     *         old_copies: The old copies the Trash refused, kept visible in the folder,
+     *             whose notice the user has not dismissed (R-QA-09).
      */
     Channel: {
       /** Auto Mirror */
@@ -1194,6 +1216,11 @@ export interface components {
       missing_held?: number | null
       /** New Videos */
       new_videos: number
+      /**
+       * Old Copies
+       * @default []
+       */
+      old_copies: string[]
       /** Paused */
       paused: boolean
       /** Pictures */
@@ -1704,7 +1731,7 @@ export interface components {
      * @description Why "Delete the files" left a file in the folder (R-CH-32).
      * @enum {string}
      */
-    KeptReason: 'trash_refused' | 'another_video' | 'not_checked' | 'outside_folder'
+    KeptReason: 'trash_refused' | 'another_video' | 'not_checked' | 'outside_folder' | 'old_copy'
     /**
      * KeyStatus
      * @description How the optional API key stands (R-DT-12).
@@ -3411,6 +3438,64 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['MirrorResponse']
+        }
+      }
+      /** @description Unauthorized */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorResponse']
+        }
+      }
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorResponse']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorResponse']
+        }
+      }
+    }
+  }
+  dismissOldCopies: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        channel_id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Channel']
         }
       }
       /** @description Unauthorized */

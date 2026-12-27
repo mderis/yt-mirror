@@ -15,6 +15,7 @@ Use these words, with these meanings, in code, UI text, logs, tests and docs. If
 | **Mirror** (verb) | Download a video so that a correct file exists for it | `mirror`, job kind `download` |
 | **Auto-mirror** | Per-channel option: mirror every eligible video now and after each check | `auto_mirror` |
 | **Synced** | The video has a verified local file with correct metadata and dates | status `synced` |
+| **Old copy** | A video file the Trash refused, moved into the channel folder under a visible name, `<title> (old copy).mkv`. The app no longer treats it as the video and leaves it to the user (R-QA-09, D-097) | `OldCopy`, table `old_copies` |
 | **Not downloaded** | The video has no local file and is not queued | status `not_downloaded` |
 | **Queued** | Waiting for a download slot | status `queued` |
 | **Downloading** | Video or audio data is being transferred | status `downloading` |

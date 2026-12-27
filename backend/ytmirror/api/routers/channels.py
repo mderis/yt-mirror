@@ -303,6 +303,11 @@ def build_router(
             jobs=[QueuedJob(job_id=job.id, video_id=job.video_id) for job in jobs]
         )
 
+    def dismiss_old_copies(channel_id: str) -> Channel:
+        """Dismiss the notice of the old copies the Trash refused (R-QA-09)."""
+        channels.dismiss_old_copies(channel_id)
+        return view_of(channel_id)
+
     def leave_missing(channel_id: str) -> Channel:
         """Leave the missing files of the channel missing, until more are missing (D-092)."""
         mirroring().leave_missing(channel_id)
@@ -337,6 +342,13 @@ def build_router(
         response_model=MirrorResponse,
         status_code=202,
         operation_id="mirrorThemAgain",
+    )
+    add(
+        "/channels/{channel_id}/old-copies/dismiss",
+        dismiss_old_copies,
+        methods=["POST"],
+        response_model=Channel,
+        operation_id="dismissOldCopies",
     )
     add(
         "/channels/{channel_id}/missing/leave",

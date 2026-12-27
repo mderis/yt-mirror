@@ -180,6 +180,21 @@ class PendingSideFileRow(Base):
     updated_at: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class OldCopyRow(Base):
+    """A video file the Trash refused, kept visible in a channel folder (R-QA-09, D-097)."""
+
+    __tablename__ = "old_copies"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    channel_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("channels.id", ondelete="CASCADE"), nullable=False
+    )
+    file_name: Mapped[str] = mapped_column(Text, nullable=False)
+    video_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dismissed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class DateFetchRow(Base):
     """What the exact-date fetch keeps for one video without an exact date (R-DT-06, R-DT-13)."""
 

@@ -165,6 +165,10 @@ class JobRepository(Protocol):
         """
         ...
 
+    def replacing_markers(self) -> tuple[str, ...]:
+        """Return the stored marker of every re-download, of every channel (D-093, R-QA-09)."""
+        ...
+
     def pending_side_files(self) -> tuple[PendingSideFile, ...]:
         """Return the side files still to be written, oldest first."""
         ...

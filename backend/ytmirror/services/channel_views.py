@@ -427,6 +427,11 @@ class ChannelViews:
             if question is None
             else (question.count, question.estimated_bytes),
             missing_held=self._auto_mirror.missing_held(channel.id),
+            old_copies=tuple(
+                copy.file_name
+                for copy in self._repository.old_copies(channel.id)
+                if not copy.dismissed
+            ),
         )
 
     def _new_since(self) -> int:

@@ -126,6 +126,8 @@ class Channel(BaseModel):
             about (D-095), or None.
         missing_held: How many missing files auto-mirror waits for an answer about
             (D-092), or None.
+        old_copies: The old copies the Trash refused, kept visible in the folder,
+            whose notice the user has not dismissed (R-QA-09).
     """
 
     id: str
@@ -160,6 +162,7 @@ class Channel(BaseModel):
     retry_at: int | None = None
     auto_mirror_question: AutoMirrorQuestionInfo | None = None
     missing_held: int | None = None
+    old_copies: list[str] = []
 
     @classmethod
     def of(cls, view: ChannelView) -> Channel:
@@ -205,6 +208,7 @@ class Channel(BaseModel):
                 estimated_bytes=view.auto_mirror_question[1],
             ),
             missing_held=view.missing_held,
+            old_copies=list(view.old_copies),
         )
 
 

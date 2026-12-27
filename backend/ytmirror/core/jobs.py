@@ -364,7 +364,7 @@ class ReplaceWay(StrEnum):
     SWAP = "swap"
     """In one step, where the volume can swap two files."""
     MOVE = "move"
-    """The old file to a hidden name in its folder, then the new one to the name."""
+    """The old file into the temp folder of the job, then the new one to the name."""
 
 
 class ReplaceStep(StrEnum):
@@ -387,14 +387,19 @@ class Replacing:
         old: The identity of the old file on its volume (its inode).
         way: How the files change places.
         step: Where it stands.
-        hidden: For the way by two moves: the hidden name of the old file in its folder.
+        parked: For the way by two moves: the name of the old file in the temp folder
+            of the job, where it waits while the new one moves to the name.
+        naming: For the way by two moves: whether the move of the new file to the
+            name began. On a volume that reserves a name with an empty file first
+            (D-093), an empty file under the name is then the app's own (R-QA-09).
     """
 
     job: str
     old: int
     way: ReplaceWay
     step: ReplaceStep
-    hidden: str | None = None
+    parked: str | None = None
+    naming: bool = False
 
     def text(self) -> str:
         """Return the marker as it is stored."""
@@ -404,7 +409,8 @@ class Replacing:
                 "old": self.old,
                 "way": self.way.value,
                 "step": self.step.value,
-                "hidden": self.hidden,
+                "parked": self.parked,
+                "naming": self.naming,
             },
             sort_keys=True,
         )
@@ -425,7 +431,8 @@ class Replacing:
                 old=int(values["old"]),
                 way=ReplaceWay(values["way"]),
                 step=ReplaceStep(values["step"]),
-                hidden=None if values.get("hidden") is None else str(values["hidden"]),
+                parked=None if values.get("parked") is None else str(values["parked"]),
+                naming=values.get("naming") is True,
             )
         except ValueError, KeyError, TypeError:
             return None

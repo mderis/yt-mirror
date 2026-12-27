@@ -364,6 +364,14 @@ class SqlJobRepository:
                 .values(replacing=None, updated_at=self._now())
             )
 
+    def replacing_markers(self) -> tuple[str, ...]:
+        """Return the stored marker of every re-download, of every channel (D-093, R-QA-09)."""
+        with Session(self._reader) as session:
+            markers = session.scalars(
+                select(VideoRow.replacing).where(VideoRow.replacing.is_not(None))
+            )
+            return tuple(marker for marker in markers if marker)
+
     def remove_pending_side_file(self, number: int) -> None:
         """Forget a side file that was written, or is no longer wanted.
 

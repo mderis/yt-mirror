@@ -401,8 +401,30 @@ class RepairService:
                         self._views.tell_video(video.id)
                     continue
                 # Not moved, or not to be told apart: the file keeps its old name.
+                if self._files.exists(old) and self._files.exists(new):
+                    self._remove_reservation(video, new)
                 self._repository.clear_rename(video.id)
         return finished
+
+    def _remove_reservation(self, video: Video, new: Path) -> None:
+        """Remove the empty file a rename left under its new name, before its move (R-QA-09).
+
+        On a volume without a no-overwrite rename, a move reserves the name with an
+        empty file first (D-093). The marker names this rename, and the file under
+        the old name shows the move did not happen: an empty file under the new name
+        is that reservation. Any other file there stays.
+        """
+        try:
+            if self._files.size_of(new) == 0:
+                self._files.remove_placeholder(new)
+        except (AppError, OSError, ValueError) as error:
+            _log.warning(
+                "file.kept",
+                msg="The empty file an interrupted rename left could not be removed",
+                video_id=video.id,
+                file=str(new),
+                reason=str(error),
+            )
 
     def rename_retitled(self, channel_id: str) -> int:
         """Rename the synced files whose names no longer fit their titles (R-FN-06).
@@ -558,6 +580,9 @@ class RepairService:
             and video.published_at is not None
             and video.published_exact
             and not video.placing_file
+            # A re-download under way finds its old file by identity; the rename waits
+            # until it is settled (D-093).
+            and not video.replacing
         ]
 
     def _names_tracked_in(self, folder: Path) -> dict[str, list[str]]:

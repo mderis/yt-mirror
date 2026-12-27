@@ -36,6 +36,7 @@ from ytmirror.ports.file_system import (
     Disk,
     FileDates,
     SwapNotSupportedError,
+    finished_video_file,
 )
 
 type Run = Callable[[Sequence[str]], object]
@@ -452,7 +453,8 @@ class MacFileSystem:
             folder: The temp folder of the job.
 
         Raises:
-            ValueError: When the folder is not the temp folder of a job.
+            ValueError: When the folder is not the temp folder of a job, or a
+                finished video file is in it (R-QA-09). Then nothing is deleted.
         """
         if (
             not JOB_ID.fullmatch(folder.name)
@@ -460,6 +462,16 @@ class MacFileSystem:
             or folder.is_symlink()
         ):
             raise ValueError(f"not the temp folder of a job: {folder}")
+        for place, _folders, names in os.walk(folder):
+            # An empty file holds no video: it is the reservation of a move (D-093).
+            finished = [
+                name
+                for name in names
+                if finished_video_file(name) and os.lstat(Path(place) / name).st_size > 0
+            ]
+            if finished:
+                # The last guard: the services send such a file to the Trash first.
+                raise ValueError(f"a finished video file is in the temp folder: {finished[0]}")
         shutil.rmtree(folder, ignore_errors=True)
 
     def remove_partial_file(self, path: Path) -> None:
@@ -479,7 +491,36 @@ class MacFileSystem:
             or path.is_symlink()
         ):
             raise ValueError(f"not a file in the temp folder of a job: {path}")
+        if finished_video_file(path.name) and path.exists() and path.lstat().st_size > 0:
+            raise ValueError(f"a finished video file is no partial file: {path}")
         path.unlink(missing_ok=True)
+
+    def remove_placeholder(self, path: Path) -> None:
+        """Delete the empty file a move made to reserve a name, which a quit left (R-QA-09).
+
+        Args:
+            path: The empty file.
+
+        Raises:
+            ValueError: When the file is not empty, or is no regular file.
+            AppError: ``FOLDER_UNAVAILABLE`` when its folder cannot be reached.
+        """
+        try:
+            facts = os.lstat(path)
+        except FileNotFoundError:
+            if path.parent.is_dir():
+                return
+            raise AppError(ErrorCode.FOLDER_UNAVAILABLE, {"file": str(path)}) from None
+        except OSError as error:
+            raise _error_of(error, path) from error
+        if not stat.S_ISREG(facts.st_mode) or facts.st_size != 0:
+            raise ValueError(f"not an empty file of a move: {path}")
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise _error_of(error, path) from error
 
     def remove_job_log(self, path: Path) -> None:
         """Delete the log of one job for good (R-LG-01).

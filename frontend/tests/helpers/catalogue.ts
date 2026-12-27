@@ -36,6 +36,7 @@ export function channel(changes: Partial<Channel> = {}): Channel {
     avatar_version: 0,
     catalogue_version: 1,
     key_notice: false,
+    old_copies: [],
     ...changes,
   }
 }

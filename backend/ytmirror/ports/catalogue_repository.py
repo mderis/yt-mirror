@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from ytmirror.core.catalogue import CheckChanges
-from ytmirror.core.channels import Channel, ChannelTotals, Video, VideoStatus
+from ytmirror.core.channels import Channel, ChannelTotals, OldCopy, Video, VideoStatus
 from ytmirror.core.status import StatusChange
 
 
@@ -62,6 +62,32 @@ class CatalogueRepository(Protocol):
 
         Args:
             channel_id: The channel ID. An unknown one changes nothing.
+        """
+        ...
+
+    def add_old_copy(self, channel_id: str, file_name: str, video_id: str | None) -> None:
+        """Remember a video file the Trash refused, kept visible in the channel folder (R-QA-09).
+
+        Args:
+            channel_id: The channel whose folder holds it.
+            file_name: Its name in the channel folder.
+            video_id: The video it was a file of, or None.
+        """
+        ...
+
+    def old_copies(self, channel_id: str) -> tuple[OldCopy, ...]:
+        """Return the old copies of a channel, the oldest first (R-QA-09).
+
+        Args:
+            channel_id: The channel.
+        """
+        ...
+
+    def dismiss_old_copies(self, channel_id: str) -> None:
+        """Mark the old copies of a channel as seen: their notice no longer shows (R-QA-09).
+
+        Args:
+            channel_id: The channel.
         """
         ...
 

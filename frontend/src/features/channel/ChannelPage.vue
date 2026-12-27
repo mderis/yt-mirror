@@ -134,6 +134,7 @@ watch(
         channel.key_notice ||
         channel.exact_dates?.offer_key ||
         channel.missing_held ||
+        channel.old_copies.length ||
         repaired
       "
       class="flex flex-col gap-3 px-7 pb-3"
@@ -180,6 +181,20 @@ watch(
           </AppButton>
           <AppButton variant="ghost" @press="ui.run(channels.leaveMissing(channel.id))">
             {{ t('channel.missing.leave') }}
+          </AppButton>
+        </template>
+      </AppBanner>
+      <AppBanner v-if="channel.old_copies.length" data-banner="old-copies">
+        <p class="font-medium">
+          {{ t('channel.oldCopies.title', channel.old_copies.length) }}
+        </p>
+        <ul class="text-meta">
+          <li v-for="name in channel.old_copies" :key="name">{{ name }}</li>
+        </ul>
+        <p class="text-meta">{{ t('channel.oldCopies.text') }}</p>
+        <template #action>
+          <AppButton variant="ghost" @press="ui.run(channels.dismissOldCopies(channel.id))">
+            {{ t('channel.oldCopies.dismiss') }}
           </AppButton>
         </template>
       </AppBanner>

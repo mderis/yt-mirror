@@ -164,22 +164,6 @@ def test_a_file_lower_than_the_quality_of_its_channel_is_marked(world: World) ->
     assert view.below_target is True
 
 
-def test_an_old_file_the_trash_refuses_is_kept_not_deleted(world: World) -> None:
-    """R-QL-06, D-093: the old file never goes for good; it waits in the hidden folder."""
-    old = world.files.file_id(file_of(world))
-
-    def refuse(path: Path) -> None:
-        raise AppError(ErrorCode.PERMISSION_DENIED, {"file": str(path)})
-
-    world.files.trash = refuse  # type: ignore[method-assign]
-    world.downloader.redownload([FIRST])
-    world.download_all()
-
-    [kept] = [name for name in world.files.file_names(hidden(world)) if "replaced" in name]
-    assert world.files.file_id(hidden(world) / kept) == old
-    assert world.repository.video(FIRST).replacing is None  # type: ignore[union-attr]
-
-
 # --- the old file is never deleted for good (review of M5: High 1 and 2)
 
 
@@ -240,58 +224,6 @@ def test_a_check_while_the_old_file_goes_to_the_trash_never_deletes_it(world: Wo
     assert no_active_job(world)
 
 
-def test_an_old_file_neither_the_trash_nor_the_hidden_folder_takes_waits_and_is_kept(
-    world: World,
-) -> None:
-    """R-QL-06, D-093: it stays where it is, through starts and checks, until it can go."""
-    trash, move = world.files.trash, world.files.move
-
-    def refuse_trash(path: Path) -> None:
-        raise AppError(ErrorCode.PERMISSION_DENIED, {"file": str(path)})
-
-    def refuse_keeping(source: Path, target: Path) -> bool:
-        if "replaced" in target.name:
-            raise AppError(ErrorCode.PERMISSION_DENIED, {"file": str(target)})
-        return move(source, target)
-
-    world.files.trash = refuse_trash  # type: ignore[method-assign]
-    world.files.move = refuse_keeping  # type: ignore[method-assign]
-    world.downloader.redownload([FIRST])
-    world.download_all()
-    fresh = world.new_downloader()
-    fresh.start()
-    fresh.tidy(SMALL_ID)
-
-    assert world.files.destroyed == []
-    assert world.repository.video(FIRST).replacing is not None  # type: ignore[union-attr]
-
-    world.files.trash, world.files.move = trash, move  # type: ignore[method-assign]
-    fresh.tidy(SMALL_ID)
-
-    assert world.files.destroyed == []
-    assert len(world.files.trashed) == 1
-    assert world.repository.video(FIRST).replacing is None  # type: ignore[union-attr]
-    assert no_active_job(world)
-
-
-def test_two_old_files_kept_in_the_hidden_folder_get_names_of_their_own(world: World) -> None:
-    """R-QL-06, D-093: a second re-download never finds its kept name taken."""
-
-    def refuse_trash(path: Path) -> None:
-        raise AppError(ErrorCode.PERMISSION_DENIED, {"file": str(path)})
-
-    world.files.trash = refuse_trash  # type: ignore[method-assign]
-    world.downloader.redownload([FIRST])
-    world.download_all()
-    world.downloader.redownload([FIRST])
-    world.download_all()
-
-    kept = [name for name in world.files.file_names(hidden(world)) if "replaced" in name]
-    assert len(kept) == 2
-    assert world.files.destroyed == []
-    assert world.repository.video(FIRST).replacing is None  # type: ignore[union-attr]
-
-
 def test_a_store_that_fails_after_the_swap_puts_the_old_file_back(world: World) -> None:
     """R-QL-06, D-093: the old file returns under its name; the video keeps its old facts."""
     old = world.files.file_id(file_of(world))
@@ -319,7 +251,9 @@ def test_a_store_that_fails_after_the_swap_puts_the_old_file_back(world: World) 
         None,
         before.downloaded_at,
     )
-    assert world.files.trashed == []
+    # The new file, verified, went back to its temp folder: it goes to the Trash, never
+    # away for good (R-QA-09).
+    assert [path.name for path in world.files.trashed] == [f"{FIRST}.mkv"]
 
 
 def test_a_swap_that_fails_clears_its_marker_and_leaves_the_old_file(world: World) -> None:
@@ -442,35 +376,6 @@ def test_a_crash_after_the_new_file_is_in_place_but_not_stored_is_undone(world: 
     assert world.repository.video(FIRST).replacing is None  # type: ignore[union-attr]
     assert visible(world) == [file_of(world).name]
     assert world.files.destroyed == []
-
-
-def test_a_cancel_of_the_waiting_job_never_takes_the_old_file_with_it(world: World) -> None:
-    """R-QL-06, R-QU-02, D-093: the job may end; the old file still goes to the Trash."""
-
-    def refuse_trash(path: Path) -> None:
-        raise AppError(ErrorCode.PERMISSION_DENIED, {"file": str(path)})
-
-    trash, move = world.files.trash, world.files.move
-
-    def refuse_keeping(source: Path, target: Path) -> bool:
-        if "replaced" in target.name:
-            raise AppError(ErrorCode.PERMISSION_DENIED, {"file": str(target)})
-        return move(source, target)
-
-    world.files.trash = refuse_trash  # type: ignore[method-assign]
-    world.files.move = refuse_keeping  # type: ignore[method-assign]
-    [job] = world.downloader.redownload([FIRST])
-    world.download_all()
-
-    assert world.downloader.cancel(job.id) is True
-    world.new_downloader().tidy(SMALL_ID)
-    assert world.files.destroyed == []
-
-    world.files.trash, world.files.move = trash, move  # type: ignore[method-assign]
-    world.downloader.tidy(SMALL_ID)
-    assert world.files.destroyed == []
-    assert len(world.files.trashed) == 1
-    assert world.repository.video(FIRST).replacing is None  # type: ignore[union-attr]
 
 
 def test_the_cleanup_of_a_channel_waits_for_the_files_lock(world: World) -> None:

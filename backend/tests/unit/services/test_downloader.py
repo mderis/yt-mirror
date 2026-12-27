@@ -979,7 +979,7 @@ def test_a_crash_right_after_the_synced_commit_keeps_the_side_files_to_write(
 
 
 def test_metadata_that_cannot_be_written_fails_before_the_file_is_moved(world: World) -> None:
-    """R-QA-06: a lone surrogate in the raw metadata fails the job; no unknown file stays."""
+    """R-QA-06, R-QA-09: a lone surrogate in the raw metadata fails the job; nothing stays."""
     world.download.info_json = '{"description": "half an emoji \ud83d"}'
     world.downloader.mirror([FIRST])
 
@@ -989,7 +989,8 @@ def test_metadata_that_cannot_be_written_fails_before_the_file_is_moved(world: W
     assert video is not None
     assert (video.status, video.file_name, video.placing_file) == (VideoStatus.FAILED, None, None)
     assert everything(world) == []
-    assert world.files.trashed == []
+    # The merged file was finished: it goes to the Trash, never away for good (R-QA-09).
+    assert [path.name for path in world.files.trashed] == [f"{FIRST}.mkv"]
 
 
 # --- a quit stops a download, never as a failure (second review of M3, M2; D-091)

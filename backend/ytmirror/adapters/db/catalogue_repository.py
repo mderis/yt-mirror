@@ -15,12 +15,13 @@ from sqlalchemy.orm import Session
 
 from ytmirror.adapters.db.engine import for_reading
 from ytmirror.adapters.db.job_repository import DOWNLOAD_FIELDS
-from ytmirror.adapters.db.tables import ChannelRow, VideoEventRow, VideoRow
+from ytmirror.adapters.db.tables import ChannelRow, OldCopyRow, VideoEventRow, VideoRow
 from ytmirror.core.catalogue import CHECK_CHANNEL_FIELDS, CheckChanges
 from ytmirror.core.channels import (
     Channel,
     ChannelTotals,
     DatePrecision,
+    OldCopy,
     Quality,
     Video,
     VideoStatus,
@@ -101,6 +102,58 @@ class SqlCatalogueRepository:
         with Session(self._engine) as session, session.begin():
             # The foreign key removes the videos with the channel.
             session.execute(delete(ChannelRow).where(ChannelRow.id == channel_id))
+
+    def add_old_copy(self, channel_id: str, file_name: str, video_id: str | None) -> None:
+        """Remember a video file the Trash refused, kept visible in the channel folder (R-QA-09).
+
+        Args:
+            channel_id: The channel whose folder holds it.
+            file_name: Its name in the channel folder.
+            video_id: The video it was a file of, or None.
+        """
+        with Session(self._engine) as session, session.begin():
+            session.add(
+                OldCopyRow(
+                    channel_id=channel_id,
+                    file_name=file_name,
+                    video_id=video_id,
+                    created_at=self._now(),
+                )
+            )
+
+    def old_copies(self, channel_id: str) -> tuple[OldCopy, ...]:
+        """Return the old copies of a channel, the oldest first (R-QA-09).
+
+        Args:
+            channel_id: The channel.
+        """
+        with Session(self._reader) as session:
+            rows = session.scalars(
+                select(OldCopyRow)
+                .where(OldCopyRow.channel_id == channel_id)
+                .order_by(OldCopyRow.created_at, OldCopyRow.id)
+            )
+            return tuple(
+                OldCopy(
+                    channel_id=row.channel_id,
+                    file_name=row.file_name,
+                    video_id=row.video_id,
+                    dismissed=row.dismissed,
+                    created_at=row.created_at,
+                )
+                for row in rows
+            )
+
+    def dismiss_old_copies(self, channel_id: str) -> None:
+        """Mark the old copies of a channel as seen: their notice no longer shows (R-QA-09).
+
+        Args:
+            channel_id: The channel.
+        """
+        with Session(self._engine) as session, session.begin():
+            session.execute(
+                update(OldCopyRow).where(OldCopyRow.channel_id == channel_id).values(dismissed=True)
+            )
 
     def videos(self, channel_id: str) -> tuple[Video, ...]:
         """Return the catalogue of a channel, in the order of the channel (R-CH-10).
