@@ -10,7 +10,7 @@ Tests: backend/tests/unit/services/test_channels.py
 import threading
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
@@ -88,6 +88,9 @@ class KeptReason(StrEnum):
     """The video ID inside could not be read: ffprobe failed, timed out or was stopped."""
     OUTSIDE_FOLDER = "outside_folder"
     """The path leads out of the channel folder through a symlink."""
+    OLD_COPY = "old_copy"
+    """A kept copy the Trash refused earlier: the app no longer treats it as a video, and
+    leaves it to the user (R-QA-09, D-097)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +213,7 @@ class ChannelsService:
         ),
         *,
         media: MediaTools,
+        paused_downloads: Callable[[str, bool], None] = lambda _channel_id, _paused: None,
     ) -> None:
         """Create the service.
 
@@ -227,12 +231,15 @@ class ChannelsService:
             close_downloads: Cancels the downloads of a channel, waits for them to
                 end, and lets no new one start while the channel is removed.
             media: Reads the video ID inside a file before it goes to the Trash.
+            paused_downloads: Told when a channel is paused or resumed: its downloads
+                stop or go on (R-CH-31).
         """
         self._repository = repository
         self._youtube = youtube
         self._files = files
         self._picker = picker
         self._close_downloads = close_downloads
+        self._paused_downloads = paused_downloads
         self._media = media
         self._settings = settings
         self._views = views
@@ -374,6 +381,9 @@ class ChannelsService:
             quality=new.quality,
             auto_mirror=new.auto_mirror,
             mirror_after=new.mirror_after,
+            # Added with auto-mirror, it is asked before a large start after its first
+            # listing: the add dialog shows no size (D-095).
+            auto_mirror_asked=not new.auto_mirror,
             position=1 + max((other.position for other in self._repository.channels()), default=-1),
         )
         self._repository.add_channel(channel)
@@ -414,12 +424,13 @@ class ChannelsService:
         """
         channel = self._known(channel_id)
         if channel.paused != paused:
-            self._repository.save_channel(replace(channel, paused=paused))
+            self._repository.update_channel(channel.id, paused=paused)
             _log.info(
                 "channel.paused" if paused else "channel.resumed",
                 msg="Channel paused" if paused else "Channel resumed",
                 channel_id=channel_id,
             )
+            self._paused_downloads(channel_id, paused)
             if paused:
                 self._catalogue.forget(channel_id)
             elif channel.first_listed_at is None:
@@ -584,6 +595,19 @@ class ChannelsService:
             outside=tuple(outside),
         )
 
+    def dismiss_old_copies(self, channel_id: str) -> None:
+        """Dismiss the notice of the kept copies of a channel; the files stay (R-QA-09).
+
+        Args:
+            channel_id: The channel ID.
+
+        Raises:
+            AppError: ``NOT_FOUND`` for an unknown channel.
+        """
+        self._known(channel_id)
+        self._repository.dismiss_old_copies(channel_id)
+        self._views.publish(channel_id)
+
     def remove(self, channel_id: str, *, keep_files: bool = True) -> RemovedChannel:
         """Remove a channel with its catalogue (R-CH-32).
 
@@ -602,9 +626,11 @@ class ChannelsService:
         Raises:
             AppError: ``NOT_FOUND`` for an unknown channel, ``INVALID_REQUEST``
                 while the channel is being removed already, ``CHANNEL_BUSY`` when
-                a check or a download of the channel did not stop in time: then the
-                channel and its files stay. Its waiting checks were dropped by then
-                and, once no check ran, its downloads were cancelled.
+                a check or a download of the channel did not stop in time, or
+                ``FOLDER_UNAVAILABLE`` when a re-download of the channel cannot be
+                finished or undone now (R-QA-09): then the channel and its files stay.
+                Its waiting checks were dropped by then and, once no check ran, its
+                downloads were cancelled.
         """
         channel = self._known(channel_id)
         folder = self._views.folder_of(channel)
@@ -686,6 +712,12 @@ class ChannelsService:
 
         found = self.files_to_trash(channel.id)
         kept += [(path, KeptReason.OUTSIDE_FOLDER) for path in found.outside]
+        # A kept copy is the user's to delete: it stays, and is listed (R-QA-09).
+        kept += [
+            (folder / copy.file_name, KeptReason.OLD_COPY)
+            for copy in self._repository.old_copies(channel.id)
+            if self._files.exists(folder / copy.file_name)
+        ]
         for path in found.paths:
             owner = found.owners.get(path)
             carries = True if owner is None else self._carries(path, owner)

@@ -11,7 +11,12 @@ import pytest
 from tests.fixtures.fakes.file_system import FakeFileSystem
 from ytmirror.adapters.filesystem_mac import MacFileSystem
 from ytmirror.core.errors import AppError, ErrorCode
-from ytmirror.ports.file_system import VIDEO_FILE_ENDINGS, FileDates, FileSystem
+from ytmirror.ports.file_system import (
+    VIDEO_FILE_ENDINGS,
+    FileDates,
+    FileSystem,
+    finished_video_file,
+)
 
 
 @dataclass(frozen=True)
@@ -227,6 +232,20 @@ def test_a_move_never_overwrites_a_file(subject: Subject, tmp_path: Path) -> Non
     assert subject.files.size_of(tmp_path / "Trailer.mkv") == 1
 
 
+def test_two_files_swap_places_and_keep_who_they_are(subject: Subject, tmp_path: Path) -> None:
+    """R-QL-06, D-093: a re-download swaps its new file in; each file keeps its identity."""
+    put_files(subject, tmp_path, ["new.mkv"])
+    subject.files.write_file(tmp_path / "old.mkv", b"old file", overwrite=False, inside=tmp_path)
+    old = subject.files.file_id(tmp_path / "old.mkv")
+    new = subject.files.file_id(tmp_path / "new.mkv")
+
+    subject.files.swap(tmp_path / "new.mkv", tmp_path / "old.mkv")
+
+    assert subject.files.file_id(tmp_path / "old.mkv") == new
+    assert subject.files.file_id(tmp_path / "new.mkv") == old
+    assert subject.files.size_of(tmp_path / "new.mkv") == len(b"old file")
+
+
 def test_a_file_is_written_whole_and_replaced_only_when_asked(
     subject: Subject, tmp_path: Path
 ) -> None:
@@ -317,6 +336,44 @@ def test_only_the_temp_folder_of_a_job_is_ever_deleted(subject: Subject, tmp_pat
 
     assert subject.files.exists(job_folder) is False
     assert subject.files.exists(channel / "Trailer.mkv") is True
+
+
+def test_a_temp_folder_with_a_finished_video_file_is_never_deleted(
+    subject: Subject, tmp_path: Path
+) -> None:
+    """R-QA-09, D-097: the last guard: a finished video file stops the deletion; parts do not."""
+    job_folder = tmp_path / "Ch" / ".yt-mirror" / "tmp" / "01JD0000000000000000000001"
+    parts = ["a1B2c3D4e5F.f399.mp4", "a1B2c3D4e5F.temp.mkv", "a1B2c3D4e5F.f251.webm.part"]
+    put_files(subject, job_folder, [*parts, "My video.mkv"])
+
+    with pytest.raises(ValueError, match="finished video file"):
+        subject.files.remove_temp_folder(job_folder)
+    with pytest.raises(ValueError, match="finished video file"):
+        subject.files.remove_partial_file(job_folder / "My video.mkv")
+    subject.files.remove_partial_file(job_folder / parts[0])
+
+    assert subject.files.exists(job_folder / "My video.mkv") is True
+    assert subject.files.exists(job_folder / parts[0]) is False
+
+
+def test_only_an_empty_file_is_removed_as_the_reservation_of_a_move(
+    subject: Subject, tmp_path: Path
+) -> None:
+    """R-QA-09, D-093: the empty file a quit left goes; a file with content is refused."""
+    folder = tmp_path / "Ch"
+    put_files(subject, folder, ["Full.mkv"])
+    if isinstance(subject.files, FakeFileSystem):
+        subject.files.add_files(folder, ["Empty.mkv"], data=b"")
+    else:
+        (folder / "Empty.mkv").write_bytes(b"")
+
+    subject.files.remove_placeholder(folder / "Empty.mkv")
+    subject.files.remove_placeholder(folder / "Gone.mkv")
+    with pytest.raises(ValueError, match="not an empty file"):
+        subject.files.remove_placeholder(folder / "Full.mkv")
+
+    assert subject.files.exists(folder / "Empty.mkv") is False
+    assert subject.files.exists(folder / "Full.mkv") is True
 
 
 def test_a_file_is_shown_in_finder_and_played(subject: Subject, tmp_path: Path) -> None:
@@ -499,3 +556,39 @@ def test_a_file_in_a_folder_that_cannot_be_searched_is_not_gone(tmp_path: Path) 
         assert not MacFileSystem().is_gone(folder / "Other.mkv")
     finally:
         folder.chmod(0o700)
+
+
+def test_a_test_can_give_every_disk_its_free_space(tmp_path: Path) -> None:
+    """R-QU-10: the disk space guard is tested with a free space of the test's choosing."""
+    files = MacFileSystem(free_bytes=lambda: 9_000_000_000)
+
+    assert files.disk_of(tmp_path).free_bytes == 9_000_000_000
+    assert MacFileSystem(free_bytes=lambda: None).disk_of(tmp_path).free_bytes > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "finished"),
+    [
+        ("a1B2c3D4e5F.mkv", True),
+        ("My video.mkv", True),
+        ("My video (kept copy).MP4", True),
+        ("old-01JD0000000000000000000001.mkv", True),
+        ("a1B2c3D4e5F.f399.mp4", False),
+        ("a1B2c3D4e5F.f251-1.webm", False),
+        ("a1B2c3D4e5F.temp.mkv", False),
+        ("a1B2c3D4e5F.f399.temp.mp4", False),
+        ("a1B2c3D4e5F.f399.mp4.part", False),
+        ("a1B2c3D4e5F.jpg", False),
+        ("._a1B2c3D4e5F.mkv", False),
+        ("._My video.mkv", False),
+    ],
+)
+def test_what_counts_as_a_finished_video_file_in_a_temp_folder(name: str, finished: bool) -> None:
+    """R-QA-09, D-097: every video name counts, except clear partial files and exFAT metadata."""
+    assert finished_video_file(name) is finished
+
+
+def test_a_partial_file_of_another_video_counts_as_finished() -> None:
+    """R-QA-09: in the temp folder of a known video, only its own partial files are partial."""
+    assert finished_video_file("a1B2c3D4e5F.f399.mp4", "a1B2c3D4e5F") is False
+    assert finished_video_file("zzzzzzzzzzz.f399.mp4", "a1B2c3D4e5F") is True

@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import type { Download } from '@/api/client'
 import { useVideosStore } from '@/stores/videos'
 
 import { CHANNEL_ID, OTHER_CHANNEL_ID, video } from '../helpers/catalogue'
@@ -129,5 +130,39 @@ describe('the videos store', () => {
     expect(store.channelId).toBeNull()
     expect(store.videos).toEqual([])
     expect(store.status).toBe('idle')
+  })
+
+  it('R-FB-03: a change that arrives while the list loads again is kept, not lost', async () => {
+    // Medium 8 of the focused review: the answer, read before the change, used to win.
+    let answer: (response: Response) => void = () => {}
+    const answers = [
+      (): Response => jsonResponse({ videos: [video(1), video(2)] }),
+      (): Promise<Response> => new Promise<Response>((resolve) => (answer = resolve)),
+    ]
+    mockApi({ [VIDEOS]: () => (answers.shift() as () => Response | Promise<Response>)() })
+    const store = useVideosStore()
+    await store.open(CHANNEL_ID)
+    const progress: Download = {
+      again: false,
+      channel_id: CHANNEL_ID,
+      video_id: video(2).id,
+      job_id: 'J',
+      stage: 'video',
+      fraction: 0.5,
+      speed_bps: 1,
+      left_s: 1,
+      downloaded_bytes: null,
+      height: null,
+      parts: [],
+    }
+
+    const reloading = store.reload()
+    store.applyVideo(CHANNEL_ID, { ...video(1), status: 'synced' })
+    store.applyDownload(progress)
+    answer(jsonResponse({ videos: [video(1), video(2)] }))
+    await reloading
+
+    expect(store.current(video(1)).status).toBe('synced')
+    expect(store.downloadOf(video(2).id)).toEqual(progress)
   })
 })

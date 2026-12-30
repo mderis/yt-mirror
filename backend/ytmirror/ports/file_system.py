@@ -5,7 +5,7 @@ files a folder already has (R-CH-06), and the disk a folder is on (R-UI-01).
 From milestone M3: file dates (R-DT-07), moves that never overwrite
 (R-FN-05), the Trash (R-CH-32), and showing or opening a file (R-UI-10).
 Nothing here deletes a file for good, except the temp folder of a job of
-the app's own (R-FI-03).
+the app's own (R-FI-03), and never a finished video file in it (R-QA-09).
 
 Tests: backend/tests/integration/test_file_system_contract.py
 """
@@ -19,6 +19,42 @@ from ytmirror.core.naming import HIDDEN_DIR, TEMP_DIR
 
 VIDEO_FILE_ENDINGS = (".mkv", ".mp4", ".webm", ".mov", ".m4v", ".avi")
 """What the name of a video file ends in (R-CH-06), compared without regard to case."""
+
+_PARTIAL_VIDEO = re.compile(
+    r"(?P<id>[A-Za-z0-9_-]{11})(?:\.f[A-Za-z0-9_-]+(?:\.temp)?|\.temp)\.[A-Za-z0-9]+"
+)
+"""A partial file of yt-dlp with a video ending: a stream of one format before the merge
+(``<id>.f<format>.<ext>``), or a file ffmpeg writes (``<id>.temp.<ext>``, and
+``<id>.f<format>.temp.<ext>`` when it fixes one stream up)."""
+
+_APPLE_DOUBLE = "._"
+"""The start of the name of a file macOS keeps metadata in on volumes without extended
+attributes, as exFAT: ``._<name>``. It holds no video."""
+
+
+def finished_video_file(name: str, video_id: str | None = None) -> bool:
+    """Return whether a file in a temp folder counts as a finished video file (R-QA-09).
+
+    Every name with a video ending counts, unless it is clearly a partial file of
+    a download of this video. A file that cannot be told apart counts as
+    finished: such a file is never deleted for good, only moved to the Trash.
+
+    Args:
+        name: The name of the file.
+        video_id: The video of the job whose temp folder it is in, when known.
+            Without it, the partial file of any video ID counts as partial.
+    """
+    if not name.lower().endswith(VIDEO_FILE_ENDINGS) or name.startswith(_APPLE_DOUBLE):
+        return False
+    partial = _PARTIAL_VIDEO.fullmatch(name)
+    return partial is None or (video_id is not None and partial["id"] != video_id)
+
+
+class SwapNotSupportedError(Exception):
+    """The volume cannot swap two files in one step (exFAT, many network volumes, D-093).
+
+    Nothing was changed. It never means that a folder cannot be reached.
+    """
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +275,30 @@ class FileSystem(Protocol):
         """
         ...
 
+    def swap(self, first: Path, second: Path) -> None:
+        """Let two files on one volume swap places in one step (R-QL-06, D-093).
+
+        Args:
+            first: A file.
+            second: Another file.
+
+        Raises:
+            SwapNotSupportedError: The volume cannot swap; nothing was changed.
+            AppError: ``PERMISSION_DENIED`` or ``FOLDER_UNAVAILABLE``.
+        """
+        ...
+
+    def file_id(self, path: Path) -> int:
+        """Return what identifies a file on its volume; a move or a swap keeps it.
+
+        Args:
+            path: The file.
+
+        Raises:
+            AppError: ``FOLDER_UNAVAILABLE`` when it cannot be read.
+        """
+        ...
+
     def set_dates(self, path: Path, moment: int) -> None:
         """Set the creation and the modification date of a file to one moment (R-DT-07).
 
@@ -274,13 +334,49 @@ class FileSystem(Protocol):
         """Delete the temp folder of one job with everything in it (R-FI-03).
 
         Only a folder directly inside ``<channel folder>/.yt-mirror/tmp/`` is
-        ever deleted. A folder that is not there is fine.
+        ever deleted, and only when no finished video file is in it
+        (``finished_video_file``): such a file goes to the Trash first (R-QA-09).
+        A folder that is not there is fine.
 
         Args:
             folder: The temp folder of the job.
 
         Raises:
-            ValueError: When the folder is not the temp folder of a job.
+            ValueError: When the folder is not the temp folder of a job, or a
+                finished video file is in it. Then nothing is deleted.
+        """
+        ...
+
+    def remove_partial_file(self, path: Path) -> None:
+        """Delete one partial file of a download from the temp folder of its job (D-091).
+
+        For the parts of formats a download no longer fetches. Only a file
+        directly inside the temp folder of a job is ever deleted. One that is not
+        there is fine.
+
+        Args:
+            path: The file.
+
+        Raises:
+            ValueError: When the file is not directly inside the temp folder of a
+                job, or is a finished video file (R-QA-09).
+        """
+        ...
+
+    def remove_placeholder(self, path: Path) -> None:
+        """Delete the empty file a move made to reserve a name, which a quit left (R-QA-09).
+
+        On a volume without a rename that refuses to overwrite, a move reserves
+        the name with an empty file first (D-093). The caller removes one only
+        where a marker of the database names that move. A file that is not
+        there is fine.
+
+        Args:
+            path: The empty file.
+
+        Raises:
+            ValueError: When the file is not empty, or is no regular file.
+            AppError: ``FOLDER_UNAVAILABLE`` when its folder cannot be reached.
         """
         ...
 

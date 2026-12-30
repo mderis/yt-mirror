@@ -131,3 +131,28 @@ def _shortened(name: str, most_bytes: int) -> str:
     while len(name.encode()) > most_bytes:
         name = name[:-1]
     return name.rstrip(" ")
+
+
+KEPT_COPY = "kept copy"
+"""What the name of a kept copy says, in parentheses after the title (R-QA-09)."""
+
+
+def old_copy_name(title: str, video_id: str, taken: Collection[str]) -> str:
+    """Return a visible, free name for a video file the Trash refused (R-QA-09).
+
+    ``"<title> (kept copy).mkv"``, with the substitutions of R-FN-02 and the
+    shortening of R-FN-04. When that name is taken, compared as macOS compares
+    names (R-FN-05), ``" [<video id>]"`` is added, then a number.
+
+    Args:
+        title: The title of the video, or the name of the file when no video is known.
+        video_id: The video ID, or a short stand-in when no video is known.
+        taken: The names in the folder, and those the app tracks there.
+    """
+    taken_names = {same_name_key(other) for other in taken}
+    for number in range(1, 1000):
+        label = KEPT_COPY if number == 1 else f"{KEPT_COPY} {number}"
+        name = video_file_name(f"{title} ({label})", video_id, taken)
+        if same_name_key(name) not in taken_names:
+            return name
+    raise ValueError("no free name for a kept copy")
