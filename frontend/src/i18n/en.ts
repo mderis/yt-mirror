@@ -622,7 +622,8 @@ export const en = {
     },
     /** Video files the Trash refused, kept visible in the folder (R-QA-09). */
     oldCopies: {
-      title: 'An old copy could not go to the Trash | {count} old copies could not go to the Trash',
+      title:
+        'A kept copy could not go to the Trash | {count} kept copies could not go to the Trash',
       text: 'They are in the channel folder. yt-mirror no longer uses them: delete them yourself when you no longer need them.',
       dismiss: 'OK',
     },
@@ -700,7 +701,7 @@ export const en = {
       another_video: 'another video is inside',
       not_checked: 'its video could not be checked',
       outside_folder: 'it leads outside the folder',
-      old_copy: 'it is an old copy the Trash refused earlier',
+      old_copy: 'it is a kept copy the Trash refused earlier',
     },
     more: 'and {count} more | and {count} more',
     done: 'OK',

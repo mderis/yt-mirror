@@ -304,7 +304,7 @@ def build_router(
         )
 
     def dismiss_old_copies(channel_id: str) -> Channel:
-        """Dismiss the notice of the old copies the Trash refused (R-QA-09)."""
+        """Dismiss the notice of the kept copies the Trash refused (R-QA-09)."""
         channels.dismiss_old_copies(channel_id)
         return view_of(channel_id)
 

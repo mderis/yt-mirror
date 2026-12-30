@@ -3,7 +3,7 @@
 The findings of the focused review of the re-download (High 1 to 4, Medium 5 and 6):
 a drive that goes, a Trash that refuses, a cancel, a rename, a shared folder and the
 removal of a channel never lose the old file, and never leave it hidden. A Trash that
-always refuses turns the file into a visible old copy, and nothing waits for it.
+always refuses turns the file into a visible kept copy, and nothing waits for it.
 """
 
 from pathlib import Path
@@ -371,7 +371,7 @@ def test_an_old_file_the_trash_refuses_becomes_a_visible_old_copy(world: World) 
     [job] = world.downloader.redownload([FIRST])
     world.download_all()
 
-    copy = folder / "Video 5 (old copy).mkv"
+    copy = folder / "Video 5 (kept copy).mkv"
     assert world.files.file_id(copy) == old
     dates = world.files.read_dates(copy)
     assert (dates.created, dates.modified) == (PUBLISHED, PUBLISHED)
@@ -379,7 +379,7 @@ def test_an_old_file_the_trash_refuses_becomes_a_visible_old_copy(world: World) 
     all_settled(world, folder)
     view = world.views.of(SMALL_ID)
     assert view is not None
-    assert view.old_copies == ("Video 5 (old copy).mkv",)
+    assert view.old_copies == ("Video 5 (kept copy).mkv",)
 
     world.channels.dismiss_old_copies(SMALL_ID)
     view = world.views.of(SMALL_ID)
@@ -395,7 +395,7 @@ def test_an_old_copy_is_never_renamed_nor_repaired_and_delete_the_files_keeps_it
     world.files.refuse_trash = True
     world.downloader.redownload([FIRST])
     world.download_all()
-    copy = folder / "Video 5 (old copy).mkv"
+    copy = folder / "Video 5 (kept copy).mkv"
     world.files.set_dates(copy, 1)
     with world.engine.begin() as connection:
         connection.execute(
@@ -412,19 +412,19 @@ def test_an_old_copy_is_never_renamed_nor_repaired_and_delete_the_files_keeps_it
     assert world.files.exists(copy)
     assert copy not in world.files.trashed
     assert [(kept.file, kept.reason) for kept in removed.left] == [
-        ("Video 5 (old copy).mkv", KeptReason.OLD_COPY)
+        ("Video 5 (kept copy).mkv", KeptReason.OLD_COPY)
     ]
 
 
 def test_two_old_copies_of_one_video_get_names_of_their_own(world: World) -> None:
-    """R-QA-09, R-FN-05, D-097: a second old copy never finds its name taken."""
+    """R-QA-09, R-FN-05, D-097: a second kept copy never finds its name taken."""
     world.files.refuse_trash = True
     for _ in range(2):
         world.downloader.redownload([FIRST])
         world.download_all()
 
-    names = sorted(name for name in world.files.file_names(folder_of(world)) if "old copy" in name)
-    assert names == ["Video 5 (old copy) [sm000000005].mkv", "Video 5 (old copy).mkv"]
+    names = sorted(name for name in world.files.file_names(folder_of(world)) if "kept copy" in name)
+    assert names == ["Video 5 (kept copy) [sm000000005].mkv", "Video 5 (kept copy).mkv"]
     all_settled(world, folder_of(world))
 
 
@@ -436,7 +436,7 @@ def test_an_old_file_that_can_neither_go_nor_be_kept_visible_stays_and_the_job_e
     move = world.files.move
 
     def refuse_copies(source: Path, target: Path) -> bool:
-        if "old copy" in target.name:
+        if "kept copy" in target.name:
             raise OSError("the volume refuses")
         return move(source, target)
 
@@ -456,7 +456,7 @@ def test_an_old_file_that_can_neither_go_nor_be_kept_visible_stays_and_the_job_e
     world.files.move = move  # type: ignore[method-assign]
     fresh.tidy(SMALL_ID)
     assert hidden_video_files(world, folder_of(world)) == []
-    assert world.files.exists(folder_of(world) / "Video 5 (old copy).mkv")
+    assert world.files.exists(folder_of(world) / "Video 5 (kept copy).mkv")
 
 
 def test_a_cleanup_whose_trash_refuses_keeps_a_finished_file_as_an_old_copy(world: World) -> None:
@@ -474,8 +474,8 @@ def test_a_cleanup_whose_trash_refuses_keeps_a_finished_file_as_an_old_copy(worl
     world.files.refuse_trash = True
     world.download_all()
 
-    copies = [name for name in world.files.file_names(folder_of(world)) if "old copy" in name]
-    assert copies == ["Video 4 (old copy).mkv"]
+    copies = [name for name in world.files.file_names(folder_of(world)) if "kept copy" in name]
+    assert copies == ["Video 4 (kept copy).mkv"]
     assert world.files.destroyed == []
     assert hidden_video_files(world, folder_of(world)) == []
 

@@ -355,18 +355,18 @@ describe('auto-mirror', () => {
     expect(app.requests()).not.toContain(`POST /api/channels/${CHANNEL_ID}/mirror-missing`)
   })
 
-  it('R-QA-09, D-097: an old copy the Trash refused is named until the notice is dismissed', async () => {
+  it('R-QA-09, D-097: a kept copy the Trash refused is named until the notice is dismissed', async () => {
     const app = await openWith(
       [video(1)],
-      { old_copies: ['Video 1 (old copy).mkv'] },
+      { old_copies: ['Video 1 (kept copy).mkv'] },
       {
         [`POST /api/channels/${CHANNEL_ID}/old-copies/dismiss`]: jsonResponse(channel()),
       },
     )
 
     const banner = part('[data-banner="old-copies"]')
-    expect(banner.textContent).toContain('An old copy could not go to the Trash')
-    expect(banner.textContent).toContain('Video 1 (old copy).mkv')
+    expect(banner.textContent).toContain('A kept copy could not go to the Trash')
+    expect(banner.textContent).toContain('Video 1 (kept copy).mkv')
     await fireEvent.click(within(banner).getByRole('button', { name: 'OK' }))
 
     await waitFor(() =>

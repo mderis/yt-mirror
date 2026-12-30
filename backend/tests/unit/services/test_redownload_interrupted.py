@@ -9,7 +9,7 @@ a start and a cleanup run, and the queue runs out.
 
 After every such run: no finished video file was deleted for good (the fake file
 system notes each one, and the check after every test fails on it), the old file
-is under its name, in the Trash or a visible old copy, the name holds a video file
+is under its name, in the Trash or a visible kept copy, the name holds a video file
 with the published dates, and no video file stays hidden in the channel folder.
 """
 
@@ -243,8 +243,8 @@ def test_with_a_trash_that_never_takes_a_file_nothing_is_lost_hidden_or_waited_f
         assert empty == [], label
         assert world.jobs.active_job_of(FIRST) is None, f"{label}: a job waits"
         assert world.jobs.job(job.id).state.value == "done", label  # type: ignore[union-attr]
-        copies = [name for name in world.files.file_names(folder) if "old copy" in name]
+        copies = [name for name in world.files.file_names(folder) if "kept copy" in name]
         if world.files.file_id(folder / "Video 5.mkv") != old and old not in trashed:
-            assert copies == ["Video 5 (old copy).mkv"], f"{label}: {copies}"
+            assert copies == ["Video 5 (kept copy).mkv"], f"{label}: {copies}"
             assert world.files.file_id(folder / copies[0]) == old, label
         world.files.destroyed.clear()

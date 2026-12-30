@@ -1898,7 +1898,7 @@ class DownloaderService:
                 # The old file goes back to its place, and the marker with it (D-093).
                 self._undo_replacing(current.id, marker, place.folder, name)
                 raise
-            # The Trash, or an old copy when the Trash refuses: never away for good, and
+            # The Trash, or a kept copy when the Trash refuses: never away for good, and
             # never a wait without end (R-QA-09, D-097).
             self._put_old_away(renewed, place.folder, log)
             done = replace(job, state=JobState.DONE, stage=None, finished_at=self._now())
@@ -2061,7 +2061,7 @@ class DownloaderService:
         """Move the old file of a re-download to the Trash, never deleting it for good.
 
         Called under the files lock, with the marker at its last step. When the
-        Trash refuses, the old file becomes an old copy, visible in the channel
+        Trash refuses, the old file becomes a kept copy, visible in the channel
         folder (``_dispose``, R-QA-09). An old file that is clearly gone is gone
         already.
 
@@ -2095,7 +2095,7 @@ class DownloaderService:
         """Send a finished video file of a temp folder to the Trash, never away for good.
 
         When the Trash refuses, as on a drive without one, the file moves into the
-        channel folder under a visible, free name ("<title> (old copy).mkv"), with
+        channel folder under a visible, free name ("<title> (kept copy).mkv"), with
         the move that never overwrites, and the channel shows a notice naming it.
         The app no longer treats it as the video. Only when that move fails too does
         it stay where it is, with a warning; no cleanup deletes it (R-QA-09, D-097).
@@ -2115,7 +2115,7 @@ class DownloaderService:
                 raise AppError(ErrorCode.FOLDER_UNAVAILABLE, {"file": str(file)}) from error
             log.warning(
                 "file.trash_failed",
-                msg="A video file could not go to the Trash. It is kept as an old copy",
+                msg="A video file could not go to the Trash. It becomes a kept copy",
                 file=str(file),
                 error_code=getattr(error, "code", ErrorCode.PERMISSION_DENIED).value,
             )
@@ -2151,7 +2151,7 @@ class DownloaderService:
             self._views.publish(owner)
         log.warning(
             "file.old_copy",
-            msg="A video file the Trash refused is kept as an old copy in the channel folder",
+            msg="A video file the Trash refused becomes a kept copy in the channel folder",
             file=name,
             channel_id=owner,
         )
@@ -2170,7 +2170,7 @@ class DownloaderService:
         """Remove a temp folder of a job, its finished video files going first (R-QA-09).
 
         Partial files go with the folder. A finished video file, or one that cannot
-        be told apart, goes to the Trash or becomes an old copy (``_dispose``);
+        be told apart, goes to the Trash or becomes a kept copy (``_dispose``);
         when it can do neither, the folder stays with it. A folder that is not
         there, or cannot be reached now, is left for a later cleanup.
 
@@ -2218,7 +2218,7 @@ class DownloaderService:
 
         Called under the files lock. Before its new facts were stored, it is undone:
         the old file goes back under its name. After, it is finished: the old file
-        goes to the Trash, or becomes an old copy, the marker is cleared and the job
+        goes to the Trash, or becomes a kept copy, the marker is cleared and the job
         ends. While a place cannot be reached, the marker stays.
 
         Raises:
@@ -2801,7 +2801,7 @@ class DownloaderService:
         A quit can end a job before its temp folder went. Only a folder named
         like a job ID is removed, through the guard of ``remove_temp_folder``;
         anything else in the temp folder stays. A finished video file in it goes
-        to the Trash, or becomes an old copy, first (R-QA-09).
+        to the Trash, or becomes a kept copy, first (R-QA-09).
         """
         active = {job.id for job in self._jobs.jobs(ACTIVE_STATES)}
         # The temp folder a re-download's marker names may hold the old file (D-093):

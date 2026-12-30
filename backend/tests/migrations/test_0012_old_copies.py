@@ -1,4 +1,4 @@
-"""Tests of migration 0012, which remembers the old copies the Trash refused."""
+"""Tests of migration 0012, which remembers the kept copies the Trash refused."""
 
 from pathlib import Path
 
@@ -25,7 +25,7 @@ def test_an_old_copy_is_remembered_and_goes_with_its_channel(tmp_path: Path) -> 
         connection.execute(
             text(
                 "INSERT INTO old_copies (channel_id, file_name, video_id, created_at)"
-                " VALUES ('UCa', 'A video (old copy).mkv', 'v1', 1)"
+                " VALUES ('UCa', 'A video (kept copy).mkv', 'v1', 1)"
             )
         )
         assert connection.execute(text("SELECT dismissed FROM old_copies")).scalar() == 0

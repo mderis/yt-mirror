@@ -1,8 +1,8 @@
-"""Add the old copies: video files the Trash refused, kept visible in a channel folder.
+"""Add the kept copies: video files the Trash refused, kept visible in a channel folder.
 
 When the Trash refuses the old file of a re-download, or a finished video file
 that a cleanup finds in a temp folder, the file is moved into the channel
-folder under a visible, free name ("<title> (old copy).mkv"), never deleted
+folder under a visible, free name ("<title> (kept copy).mkv"), never deleted
 (R-QA-09, D-097). The app no longer treats it as the video. It remembers the
 file here, to name it in a notice until the user dismisses it, and to list it
 when the files of the channel go to the Trash. Removing the channel removes

@@ -89,7 +89,7 @@ class KeptReason(StrEnum):
     OUTSIDE_FOLDER = "outside_folder"
     """The path leads out of the channel folder through a symlink."""
     OLD_COPY = "old_copy"
-    """An old copy the Trash refused earlier: the app no longer treats it as a video, and
+    """A kept copy the Trash refused earlier: the app no longer treats it as a video, and
     leaves it to the user (R-QA-09, D-097)."""
 
 
@@ -596,7 +596,7 @@ class ChannelsService:
         )
 
     def dismiss_old_copies(self, channel_id: str) -> None:
-        """Dismiss the notice of the old copies of a channel; the files stay (R-QA-09).
+        """Dismiss the notice of the kept copies of a channel; the files stay (R-QA-09).
 
         Args:
             channel_id: The channel ID.
@@ -712,7 +712,7 @@ class ChannelsService:
 
         found = self.files_to_trash(channel.id)
         kept += [(path, KeptReason.OUTSIDE_FOLDER) for path in found.outside]
-        # An old copy is the user's to delete: it stays, and is listed (R-QA-09).
+        # A kept copy is the user's to delete: it stays, and is listed (R-QA-09).
         kept += [
             (folder / copy.file_name, KeptReason.OLD_COPY)
             for copy in self._repository.old_copies(channel.id)

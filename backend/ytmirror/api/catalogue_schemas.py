@@ -126,7 +126,7 @@ class Channel(BaseModel):
             about (D-095), or None.
         missing_held: How many missing files auto-mirror waits for an answer about
             (D-092), or None.
-        old_copies: The old copies the Trash refused, kept visible in the folder,
+        old_copies: The kept copies the Trash refused, kept visible in the folder,
             whose notice the user has not dismissed (R-QA-09).
     """
 

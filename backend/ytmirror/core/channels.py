@@ -423,7 +423,7 @@ class ChannelView:
             estimated size, while it waits for the user's answer (D-095), else None.
         missing_held: How many missing files auto-mirror waits for the user about
             (D-092), else None.
-        old_copies: The names of the old copies in the folder whose notice the user
+        old_copies: The names of the kept copies in the folder whose notice the user
             has not dismissed (R-QA-09).
     """
 

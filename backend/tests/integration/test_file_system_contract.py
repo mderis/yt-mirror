@@ -571,7 +571,7 @@ def test_a_test_can_give_every_disk_its_free_space(tmp_path: Path) -> None:
     [
         ("a1B2c3D4e5F.mkv", True),
         ("My video.mkv", True),
-        ("My video (old copy).MP4", True),
+        ("My video (kept copy).MP4", True),
         ("old-01JD0000000000000000000001.mkv", True),
         ("a1B2c3D4e5F.f399.mp4", False),
         ("a1B2c3D4e5F.f251-1.webm", False),

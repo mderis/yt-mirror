@@ -76,7 +76,7 @@ class CatalogueRepository(Protocol):
         ...
 
     def old_copies(self, channel_id: str) -> tuple[OldCopy, ...]:
-        """Return the old copies of a channel, the oldest first (R-QA-09).
+        """Return the kept copies of a channel, the oldest first (R-QA-09).
 
         Args:
             channel_id: The channel.
@@ -84,7 +84,7 @@ class CatalogueRepository(Protocol):
         ...
 
     def dismiss_old_copies(self, channel_id: str) -> None:
-        """Mark the old copies of a channel as seen: their notice no longer shows (R-QA-09).
+        """Mark the kept copies of a channel as seen: their notice no longer shows (R-QA-09).
 
         Args:
             channel_id: The channel.

@@ -658,7 +658,7 @@ def test_auto_mirror_is_turned_on_and_answered_through_the_api(api: Api) -> None
 
 
 def test_the_old_copies_are_named_in_the_channel_and_their_notice_is_dismissed(api: Api) -> None:
-    """R-QA-09, D-097: the payload lists the old copies; dismissing keeps the files."""
+    """R-QA-09, D-097: the payload lists the kept copies; dismissing keeps the files."""
     assert api.world is not None
     world = api.world
     world.add_and_list()
@@ -673,8 +673,8 @@ def test_the_old_copies_are_named_in_the_channel_and_their_notice_is_dismissed(a
     dismissed = client.post(f"/api/channels/{SMALL_ID}/old-copies/dismiss")
     unknown = client.post("/api/channels/UCnothereatallnothere001/old-copies/dismiss")
 
-    assert shown["old_copies"] == ["Video 5 (old copy).mkv"]
+    assert shown["old_copies"] == ["Video 5 (kept copy).mkv"]
     assert dismissed.status_code == 200
     assert dismissed.json()["old_copies"] == []
     assert unknown.status_code == 404
-    assert world.files.exists(world.library / "Small Channel" / "Video 5 (old copy).mkv")
+    assert world.files.exists(world.library / "Small Channel" / "Video 5 (kept copy).mkv")
